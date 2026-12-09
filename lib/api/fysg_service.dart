@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../models/playlist.dart';
+import '../models/search_suggestion.dart';
 import '../models/song.dart';
 import '../utils/app_log.dart';
 import '../utils/constants.dart';
@@ -30,7 +31,7 @@ class PagedList<T> {
 class FysgService {
   static const String _apiBaseUrl = AppConstants.apiBaseUrl;
 
-  Map<String, String> get _commonQueryParams => {
+  static const Map<String, String> _commonQueryParams = {
     '_app': AppConstants.apiAppName,
     '_device': AppConstants.apiDevice,
     '_version': AppConstants.apiVersion,
@@ -76,7 +77,9 @@ class FysgService {
         lastError = e;
       }
       if (attempt < AppConstants.networkMaxRetries) {
-        await Future.delayed(Duration(milliseconds: 400 * (1 << attempt)));
+        await Future<void>.delayed(
+          Duration(milliseconds: 400 * (1 << attempt)),
+        );
       }
     }
     final err = lastError;
@@ -124,16 +127,17 @@ class FysgService {
   }
 
   // 全局统一的歌曲详情 LRU 缓存（PlayerNotifier 与 QueueExpander 共享此份，不再各持一份）
-  final LruCache<int, Song> _songDetailsCache = LruCache<int, Song>(
-    maxEntries: AppConstants.songDetailsCacheMaxEntries,
-  );
+  final LruCache<int, _CacheEntry<Song>> _songDetailsCache =
+      LruCache<int, _CacheEntry<Song>>(
+        maxEntries: AppConstants.songDetailsCacheMaxEntries,
+      );
   final Map<int, Future<Song>> _songDetailsInFlight = {};
-  final LruCache<String, _CacheEntry<List<Map<String, dynamic>>>>
+  final LruCache<String, _CacheEntry<List<SearchSuggestion>>>
   _searchSuggestionsCache = LruCache(
     maxEntries: AppConstants.searchCacheMaxEntries,
   );
-  final Map<String, Future<List<Map<String, dynamic>>>>
-  _searchSuggestionsInFlight = {};
+  final Map<String, Future<List<SearchSuggestion>>> _searchSuggestionsInFlight =
+      {};
   final LruCache<String, _CacheEntry<PagedList<Song>>> _searchSongsCache =
       LruCache(maxEntries: AppConstants.searchCacheMaxEntries);
   final Map<String, Future<PagedList<Song>>> _searchSongsInFlight = {};
@@ -149,7 +153,7 @@ class FysgService {
   final Dio _dio;
 
   /// 同步读取已缓存的歌曲详情（命中时自动刷新 LRU 顺序）。
-  Song? getCachedSongDetails(int songId) => _songDetailsCache.get(songId);
+  Song? getCachedSongDetails(int songId) => _songDetailsCache.get(songId)?.data;
 
   FysgService({Dio? dio})
     : _dio =
@@ -173,7 +177,60 @@ class FysgService {
     return DateTime.now().difference(timestamp) < ttl;
   }
 
-  static int _extractCount(Map data) {
+  /// 通用「TTL 缓存 + 并发去重」：此前搜索建议/搜索/推荐/歌单/歌单歌曲/详情
+  /// 六处各写一份几乎相同逻辑（复制 + 维护成本翻倍），统一到这里。
+  /// - [shareInFlight] 为 false 时每调用方独立发请求（搜索建议带 CancelToken 时），
+  ///   互不取消，但成功结果仍回填共享缓存；
+  /// - [bypassCacheRead] 为 true 时不查缓存、不共享在途请求（详情 forceRefresh），
+  ///   结果仍回填缓存；
+  /// - [copy] 对可变结果（如建议列表）做保护性复制，避免调用方改动污染缓存。
+  Future<Result<T, AppError>> _cachedFetch<K, T>({
+    required K key,
+    required LruCache<K, _CacheEntry<T>> cache,
+    required Map<K, Future<T>> inFlight,
+    required Duration ttl,
+    required Future<T> Function() fetch,
+    bool shareInFlight = true,
+    bool bypassCacheRead = false,
+    T Function(T value)? copy,
+  }) async {
+    if (!bypassCacheRead) {
+      final cached = cache.get(key);
+      if (cached != null && _isFresh(cached.timestamp, ttl)) {
+        return Result.ok(copy != null ? copy(cached.data) : cached.data);
+      }
+    }
+
+    final existing = shareInFlight ? inFlight[key] : null;
+    final request = existing ?? fetch();
+    if (shareInFlight && existing == null) {
+      inFlight[key] = request;
+    }
+    try {
+      final result = await request;
+      if (existing == null) {
+        cache.put(key, _CacheEntry(timestamp: DateTime.now(), data: result));
+      }
+      return Result.ok(copy != null ? copy(result) : result);
+    } on DioException catch (e) {
+      if (e.type == DioExceptionType.cancel) {
+        return Result.err(NetworkError('已取消', 'cancelled'));
+      }
+      AppLog.d('Cached fetch failed ($key): $e');
+      return Result.err(AppError.unknown(e));
+    } on AppError catch (e) {
+      return Result.err(e);
+    } catch (e) {
+      AppLog.d('Cached fetch failed ($key): $e');
+      return Result.err(AppError.unknown(e));
+    } finally {
+      if (shareInFlight && existing == null) {
+        inFlight.remove(key);
+      }
+    }
+  }
+
+  static int _extractCount(Map<dynamic, dynamic> data) {
     for (final key in ['count', 'total', 'totalCount']) {
       final raw = data[key];
       final n = raw is int ? raw : int.tryParse('$raw');
@@ -186,14 +243,16 @@ class FysgService {
   static Map<String, dynamic>? _responseMap(Response<dynamic> response) {
     final data = response.data;
     if (data is Map<String, dynamic>) return data;
-    if (data is Map) return Map<String, dynamic>.from(data);
+    if (data is Map<dynamic, dynamic>) {
+      return Map<String, dynamic>.from(data);
+    }
     return null;
   }
 
   static List<Song> _parseSongList(dynamic list) {
     if (list is! List) return const [];
     return list
-        .whereType<Map>()
+        .whereType<Map<dynamic, dynamic>>()
         .map(
           (item) => Song.fromJson(
             Map<String, dynamic>.from(item),
@@ -211,7 +270,7 @@ class FysgService {
       final response = await _get('/api/app/config');
       final jsonResponse = _responseMap(response);
       final data = jsonResponse?['data'];
-      if (data is Map && data['settings'] is List) {
+      if (data is Map<dynamic, dynamic> && data['settings'] is List) {
         final domains = AssetConfig.parseDomains(data['settings'] as List);
         if (domains.isNotEmpty) {
           AssetConfig.applyDomains(domains);
@@ -259,8 +318,9 @@ class FysgService {
 
   /// 获取搜索建议
   ///
-  /// 返回 Result 类型以便调用方处理错误
-  Future<Result<List<Map<String, dynamic>>, AppError>> getSearchSuggestions(
+  /// 返回 Result 类型以便调用方处理错误。传入独立 cancelToken 的请求不共享在途
+  /// 请求，避免调用方 A 取消自己的 token 时把调用方 B 复用的请求一并取消。
+  Future<Result<List<SearchSuggestion>, AppError>> getSearchSuggestions(
     String query, {
     int size = AppConstants.defaultPageSize,
     CancelToken? cancelToken,
@@ -268,51 +328,19 @@ class FysgService {
     final normalized = query.trim();
     if (normalized.isEmpty) return Result.ok(const []);
 
-    final cacheKey = '${normalized.toLowerCase()}|$size';
-    final cached = _searchSuggestionsCache.get(cacheKey);
-    if (cached != null &&
-        _isFresh(cached.timestamp, AppConstants.searchCacheTtl)) {
-      return Result.ok(List<Map<String, dynamic>>.from(cached.data));
-    }
-
-    // 传入了独立 cancelToken 的请求不放入共享 inFlight，
-    // 避免调用方 A 取消自己的 token 时把调用方 B 复用的请求一并取消。
-    final canShareInFlight = cancelToken == null;
-    final existing = canShareInFlight
-        ? _searchSuggestionsInFlight[cacheKey]
-        : null;
-    final request =
-        existing ??
-        _fetchSearchSuggestions(normalized, size, cancelToken: cancelToken);
-    if (canShareInFlight && existing == null) {
-      _searchSuggestionsInFlight[cacheKey] = request;
-    }
-    try {
-      final result = await request;
-      if (existing == null) {
-        _searchSuggestionsCache.put(
-          cacheKey,
-          _CacheEntry(timestamp: DateTime.now(), data: result),
-        );
-      }
-      return Result.ok(List<Map<String, dynamic>>.from(result));
-    } on DioException catch (e) {
-      if (e.type == DioExceptionType.cancel) {
-        return Result.err(NetworkError('已取消', 'cancelled'));
-      }
-      return Result.err(AppError.unknown(e));
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (canShareInFlight && existing == null) {
-        _searchSuggestionsInFlight.remove(cacheKey);
-      }
-    }
+    return _cachedFetch<String, List<SearchSuggestion>>(
+      key: '${normalized.toLowerCase()}|$size',
+      cache: _searchSuggestionsCache,
+      inFlight: _searchSuggestionsInFlight,
+      ttl: AppConstants.searchCacheTtl,
+      shareInFlight: cancelToken == null,
+      copy: (v) => List<SearchSuggestion>.from(v),
+      fetch: () =>
+          _fetchSearchSuggestions(normalized, size, cancelToken: cancelToken),
+    );
   }
 
-  Future<List<Map<String, dynamic>>> _fetchSearchSuggestions(
+  Future<List<SearchSuggestion>> _fetchSearchSuggestions(
     String query,
     int size, {
     CancelToken? cancelToken,
@@ -330,11 +358,19 @@ class FysgService {
         final data = jsonResponse['data'];
         if (data is List) {
           return data
-              .map((item) => Map<String, dynamic>.from(item as Map))
+              .whereType<Map<dynamic, dynamic>>()
+              .map(
+                (item) =>
+                    SearchSuggestion.fromJson(Map<String, dynamic>.from(item)),
+              )
               .toList();
-        } else if (data is Map && data['list'] != null) {
+        } else if (data is Map<dynamic, dynamic> && data['list'] != null) {
           return (data['list'] as List)
-              .map((item) => Map<String, dynamic>.from(item as Map))
+              .whereType<Map<dynamic, dynamic>>()
+              .map(
+                (item) =>
+                    SearchSuggestion.fromJson(Map<String, dynamic>.from(item)),
+              )
               .toList();
         }
       }
@@ -366,36 +402,13 @@ class FysgService {
       );
     }
 
-    final cacheKey = '${normalized.toLowerCase()}|$page|$size';
-    final cached = _searchSongsCache.get(cacheKey);
-    if (cached != null &&
-        _isFresh(cached.timestamp, AppConstants.searchCacheTtl)) {
-      return Result.ok(cached.data);
-    }
-
-    final existing = _searchSongsInFlight[cacheKey];
-    final request = existing ?? _fetchSearchSongs(normalized, page, size);
-    if (existing == null) {
-      _searchSongsInFlight[cacheKey] = request;
-    }
-    try {
-      final result = await request;
-      if (existing == null) {
-        _searchSongsCache.put(
-          cacheKey,
-          _CacheEntry(timestamp: DateTime.now(), data: result),
-        );
-      }
-      return Result.ok(result);
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (existing == null) {
-        _searchSongsInFlight.remove(cacheKey);
-      }
-    }
+    return _cachedFetch<String, PagedList<Song>>(
+      key: '${normalized.toLowerCase()}|$page|$size',
+      cache: _searchSongsCache,
+      inFlight: _searchSongsInFlight,
+      ttl: AppConstants.searchCacheTtl,
+      fetch: () => _fetchSearchSongs(normalized, page, size),
+    );
   }
 
   Future<PagedList<Song>> _fetchSearchSongs(
@@ -419,7 +432,7 @@ class FysgService {
       }
       if (jsonResponse['code'] == 0 && jsonResponse['data'] != null) {
         final data = jsonResponse['data'];
-        if (data is Map && data['list'] != null) {
+        if (data is Map<dynamic, dynamic> && data['list'] != null) {
           return PagedList(
             items: _parseSongList(data['list']),
             total: _extractCount(data),
@@ -449,36 +462,13 @@ class FysgService {
     int page = AppConstants.defaultPage,
     int size = AppConstants.defaultPageSize,
   }) async {
-    final cacheKey = '$page|$size';
-    final cached = _recommendedSongsCache.get(cacheKey);
-    if (cached != null &&
-        _isFresh(cached.timestamp, AppConstants.recommendCacheTtl)) {
-      return Result.ok(cached.data);
-    }
-
-    final existing = _recommendedSongsInFlight[cacheKey];
-    final request = existing ?? _fetchRecommendedSongs(page, size);
-    if (existing == null) {
-      _recommendedSongsInFlight[cacheKey] = request;
-    }
-    try {
-      final result = await request;
-      if (existing == null) {
-        _recommendedSongsCache.put(
-          cacheKey,
-          _CacheEntry(timestamp: DateTime.now(), data: result),
-        );
-      }
-      return Result.ok(result);
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (existing == null) {
-        _recommendedSongsInFlight.remove(cacheKey);
-      }
-    }
+    return _cachedFetch<String, PagedList<Song>>(
+      key: '$page|$size',
+      cache: _recommendedSongsCache,
+      inFlight: _recommendedSongsInFlight,
+      ttl: AppConstants.recommendCacheTtl,
+      fetch: () => _fetchRecommendedSongs(page, size),
+    );
   }
 
   Future<PagedList<Song>> _fetchRecommendedSongs(int page, int size) async {
@@ -498,7 +488,7 @@ class FysgService {
       }
       if (jsonResponse['code'] == 0 && jsonResponse['data'] != null) {
         final data = jsonResponse['data'];
-        if (data is Map && data['list'] != null) {
+        if (data is Map<dynamic, dynamic> && data['list'] != null) {
           return PagedList(
             items: _parseSongList(data['list']),
             total: _extractCount(data),
@@ -521,34 +511,15 @@ class FysgService {
     int songId, {
     bool forceRefresh = false,
   }) async {
-    if (!forceRefresh) {
-      final cached = _songDetailsCache.get(songId);
-      if (cached != null) {
-        return Result.ok(cached);
-      }
-    }
-
-    final existing = forceRefresh ? null : _songDetailsInFlight[songId];
-    final request = existing ?? _fetchSongDetails(songId);
-    if (!forceRefresh && existing == null) {
-      _songDetailsInFlight[songId] = request;
-    }
-
-    try {
-      final song = await request;
-      if (existing == null) {
-        _songDetailsCache.put(songId, song);
-      }
-      return Result.ok(song);
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (!forceRefresh && existing == null) {
-        _songDetailsInFlight.remove(songId);
-      }
-    }
+    return _cachedFetch<int, Song>(
+      key: songId,
+      cache: _songDetailsCache,
+      inFlight: _songDetailsInFlight,
+      ttl: AppConstants.songDetailsCacheTtl,
+      bypassCacheRead: forceRefresh,
+      shareInFlight: !forceRefresh,
+      fetch: () => _fetchSongDetails(songId),
+    );
   }
 
   Future<Song> _fetchSongDetails(int songId) async {
@@ -587,39 +558,15 @@ class FysgService {
     int page = AppConstants.defaultPage,
     int size = AppConstants.defaultPageSize,
     String type = 'playlist',
-  }) async {
-    final cacheKey = '$endpoint|$type|$page|$size';
-    final cached = _collectionCache.get(cacheKey);
-    if (cached != null &&
-        _isFresh(cached.timestamp, AppConstants.collectionCacheTtl)) {
-      return Result.ok(cached.data);
-    }
-    final existing = _collectionInFlight[cacheKey];
-    final request =
-        existing ??
-        _doFetchCollection(endpoint, page: page, size: size, type: type);
-    if (existing == null) {
-      _collectionInFlight[cacheKey] = request;
-    }
-    try {
-      final result = await request;
-      if (existing == null) {
-        _collectionCache.put(
-          cacheKey,
-          _CacheEntry(timestamp: DateTime.now(), data: result),
-        );
-      }
-      return Result.ok(result);
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      AppLog.d('Error fetching collection $endpoint: $e');
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (existing == null) {
-        _collectionInFlight.remove(cacheKey);
-      }
-    }
+  }) {
+    return _cachedFetch<String, PagedList<Playlist>>(
+      key: '$endpoint|$type|$page|$size',
+      cache: _collectionCache,
+      inFlight: _collectionInFlight,
+      ttl: AppConstants.collectionCacheTtl,
+      fetch: () =>
+          _doFetchCollection(endpoint, page: page, size: size, type: type),
+    );
   }
 
   Future<PagedList<Playlist>> _doFetchCollection(
@@ -640,14 +587,17 @@ class FysgService {
       }
       if (jsonResponse['code'] == 0 && jsonResponse['data'] != null) {
         final data = jsonResponse['data'];
-        if (data is Map && data['list'] != null) {
-          final items = (data['list'] as List).whereType<Map>().map((item) {
-            return Playlist.fromJson(
-              Map<String, dynamic>.from(item),
-              type,
-              assetBase: AssetConfig.imageBase,
-            );
-          }).toList();
+        if (data is Map<dynamic, dynamic> && data['list'] != null) {
+          final items = (data['list'] as List)
+              .whereType<Map<dynamic, dynamic>>()
+              .map((item) {
+                return Playlist.fromJson(
+                  Map<String, dynamic>.from(item),
+                  type,
+                  assetBase: AssetConfig.imageBase,
+                );
+              })
+              .toList();
           return PagedList(
             items: items,
             total: _extractCount(data),
@@ -707,38 +657,14 @@ class FysgService {
       );
     }
 
-    final cacheKey = '$type|$id|$page|$size';
-    final cached = _collectionSongsCache.get(cacheKey);
-    if (cached != null &&
-        _isFresh(cached.timestamp, AppConstants.collectionCacheTtl)) {
-      return Result.ok(cached.data);
-    }
-    final existing = _collectionSongsInFlight[cacheKey];
-    final request =
-        existing ??
-        _doFetchCollectionSongs(paramKey, '$id', page: page, size: size);
-    if (existing == null) {
-      _collectionSongsInFlight[cacheKey] = request;
-    }
-    try {
-      final paged = await request;
-      if (existing == null) {
-        _collectionSongsCache.put(
-          cacheKey,
-          _CacheEntry(timestamp: DateTime.now(), data: paged),
-        );
-      }
-      return Result.ok(paged);
-    } on AppError catch (e) {
-      return Result.err(e);
-    } catch (e) {
-      AppLog.d('Error fetching collection songs ($type:$id): $e');
-      return Result.err(AppError.unknown(e));
-    } finally {
-      if (existing == null) {
-        _collectionSongsInFlight.remove(cacheKey);
-      }
-    }
+    return _cachedFetch<String, PagedList<Song>>(
+      key: '$type|$id|$page|$size',
+      cache: _collectionSongsCache,
+      inFlight: _collectionSongsInFlight,
+      ttl: AppConstants.collectionCacheTtl,
+      fetch: () =>
+          _doFetchCollectionSongs(paramKey, '$id', page: page, size: size),
+    );
   }
 
   Future<PagedList<Song>> _doFetchCollectionSongs(
@@ -762,7 +688,7 @@ class FysgService {
       }
       if (jsonResponse['code'] == 0 && jsonResponse['data'] != null) {
         final data = jsonResponse['data'];
-        if (data is Map && data['list'] != null) {
+        if (data is Map<dynamic, dynamic> && data['list'] != null) {
           return PagedList(
             items: _parseSongList(data['list']),
             total: _extractCount(data),

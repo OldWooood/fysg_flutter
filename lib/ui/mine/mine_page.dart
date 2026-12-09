@@ -206,30 +206,21 @@ class _DownloadList extends ConsumerWidget {
 class _FavoritePlaylistList extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final favoritesAsync = ref.watch(favoritePlaylistsProvider);
+    final playlists = ref.watch(favoritePlaylistsProvider);
 
-    return favoritesAsync.when(
-      data: (playlists) {
-        if (playlists.isEmpty) {
-          return Center(child: Text(AppLocalizations.of(context).noFavorites));
-        }
-        return RefreshIndicator(
-          onRefresh: () async {
-            ref.invalidate(favoritePlaylistsProvider);
-          },
-          child: ListView.builder(
-            itemCount: playlists.length,
-            itemBuilder: (context, index) {
-              final playlist = playlists[index];
-              return _FavoritePlaylistTile(playlist: playlist);
-            },
-          ),
-        );
+    if (playlists.isEmpty) {
+      return Center(child: Text(AppLocalizations.of(context).noFavorites));
+    }
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(favoritePlaylistsProvider);
       },
-      loading: () => const Center(child: CircularProgressIndicator()),
-      error: (e, s) => ErrorView(
-        message: AppLocalizations.of(context).loadFailed,
-        onRetry: () => ref.invalidate(favoritePlaylistsProvider),
+      child: ListView.builder(
+        itemCount: playlists.length,
+        itemBuilder: (context, index) {
+          final playlist = playlists[index];
+          return _FavoritePlaylistTile(playlist: playlist);
+        },
       ),
     );
   }
@@ -250,6 +241,8 @@ class _FavoritePlaylistTile extends ConsumerWidget {
           borderRadius: BorderRadius.circular(8),
           child: SongCover(
             imageUrl: playlist.cover,
+            width: 48,
+            height: 48,
             fit: BoxFit.cover,
             placeholderIcon: Icons.queue_music,
             placeholderIconSize: 24,
@@ -262,9 +255,8 @@ class _FavoritePlaylistTile extends ConsumerWidget {
         icon: const Icon(Icons.favorite),
         onPressed: () async {
           await ref
-              .read(favoritePlaylistServiceProvider)
+              .read(favoritePlaylistsProvider.notifier)
               .toggleFavorite(playlist);
-          ref.invalidate(favoritePlaylistsProvider);
           if (!context.mounted) return;
           ScaffoldMessenger.of(context)
             ..clearSnackBars()
@@ -279,7 +271,7 @@ class _FavoritePlaylistTile extends ConsumerWidget {
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (_) => PlaylistDetailPage(playlist: playlist),
           ),
         );

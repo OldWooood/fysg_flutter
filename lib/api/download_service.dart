@@ -67,6 +67,14 @@ class DownloadService {
   // （之前每次播放都要 exists() 走一次 IO）
   final Set<int> _downloadedIds = {};
 
+  // manifest 与预取索引的内存镜像：首次访问时自 SP 一次性解析建表，
+  // 之后增删只维护这份表 + 整表回写（字符串引用复制，无逐条 decode）。
+  // 之前每次存/删/查都把整表 JSON 逐条 decode 一遍；且
+  // QueueExpander 对每首在线歌曲都做 exists() 检查（200 首队列 = 400 次）。
+  Map<int, String>? _manifestById;
+  bool _manifestHadDirtyEntries = false;
+  Set<int>? _prefetchIds;
+
   // 预取目录已知总字节数：null 表示未知（首次/删除后），需要扫描重建。
   int? _prefetchKnownBytes;
 
@@ -137,9 +145,52 @@ class DownloadService {
     return File('${dir.path}/$songId.part');
   }
 
+  /// 索引为准：id 不在预取索引中直接返回 false（零 IO）；
+  /// 在索引中才落盘确认一次，文件已被系统清理（tmp 目录）则顺手摘索引。
   Future<bool> isPrefetched(int songId) async {
+    if (!_prefetchIdSet().contains(songId)) return false;
     final file = await getPrefetchFile(songId);
-    return file.exists();
+    final exists = await file.exists();
+    if (!exists) {
+      _prefetchIdSet().remove(songId);
+      await _prefs.setStringList(
+        AppConstants.spPrefetchIndexKey,
+        _prefetchIds!.map((e) => e.toString()).toList(),
+      );
+    }
+    return exists;
+  }
+
+  Map<int, String> _manifestIndex() {
+    final existing = _manifestById;
+    if (existing != null) return existing;
+    final raw =
+        _prefs.getStringList(AppConstants.spDownloadedSongs) ?? const [];
+    final map = <int, String>{};
+    for (final item in raw) {
+      final parsed = _safeDecodeManifest(item);
+      final rawId = parsed?['id'];
+      final id = rawId is int ? rawId : int.tryParse('$rawId');
+      if (id == null || id == 0) {
+        _manifestHadDirtyEntries = true;
+        continue;
+      }
+      map[id] = item;
+    }
+    return _manifestById = map;
+  }
+
+  Future<void> _writeManifest() => _prefs.setStringList(
+    AppConstants.spDownloadedSongs,
+    _manifestIndex().values.toList(),
+  );
+
+  Set<int> _prefetchIdSet() {
+    final existing = _prefetchIds;
+    if (existing != null) return existing;
+    final raw =
+        _prefs.getStringList(AppConstants.spPrefetchIndexKey) ?? const [];
+    return _prefetchIds = raw.map(int.tryParse).whereType<int>().toSet();
   }
 
   Future<void> deletePrefetch(int songId) async {
@@ -235,12 +286,13 @@ class DownloadService {
       return;
     }
 
+    // 并行 stat：之前逐个 await，预取文件多时扫描明显变慢
+    final statList = await Future.wait(files.map((f) => f.stat()));
     final stats = <File, FileStat>{};
     var totalBytes = 0;
-    for (final file in files) {
-      final stat = await file.stat();
-      stats[file] = stat;
-      totalBytes += stat.size;
+    for (var i = 0; i < files.length; i++) {
+      stats[files[i]] = statList[i];
+      totalBytes += statList[i].size;
     }
     if (totalBytes <= maxBytes) {
       _prefetchKnownBytes = totalBytes;
@@ -275,22 +327,24 @@ class DownloadService {
   }
 
   Future<Set<int>> listPrefetchedSongIds() async {
-    final raw = _prefs.getStringList(AppConstants.spPrefetchIndexKey) ?? [];
-    return raw.map(int.tryParse).whereType<int>().toSet();
+    // 返回副本：调用方（PrefetchManager）会往返回的 Set 里增删
+    return Set<int>.from(_prefetchIdSet());
   }
 
   Future<void> _addPrefetchIndex(int songId) async {
-    final raw = _prefs.getStringList(AppConstants.spPrefetchIndexKey) ?? [];
-    final exists = raw.any((id) => id == songId.toString());
-    if (exists) return;
-    raw.add(songId.toString());
-    await _prefs.setStringList(AppConstants.spPrefetchIndexKey, raw);
+    if (!_prefetchIdSet().add(songId)) return;
+    await _prefs.setStringList(
+      AppConstants.spPrefetchIndexKey,
+      _prefetchIds!.map((e) => e.toString()).toList(),
+    );
   }
 
   Future<void> _removePrefetchIndex(int songId) async {
-    final raw = _prefs.getStringList(AppConstants.spPrefetchIndexKey) ?? [];
-    raw.removeWhere((id) => id == songId.toString());
-    await _prefs.setStringList(AppConstants.spPrefetchIndexKey, raw);
+    if (!_prefetchIdSet().remove(songId)) return;
+    await _prefs.setStringList(
+      AppConstants.spPrefetchIndexKey,
+      _prefetchIds!.map((e) => e.toString()).toList(),
+    );
   }
 
   Future<void> downloadSong(
@@ -373,7 +427,7 @@ class DownloadService {
             '下载失败(${e.type.name})：${e.message ?? url}，已重试$attempt次',
           );
         }
-        await Future.delayed(Duration(seconds: 1 << attempt));
+        await Future<void>.delayed(Duration(seconds: 1 << attempt));
       }
     }
     if (lastError != null) throw lastError;
@@ -392,52 +446,47 @@ class DownloadService {
   }
 
   Future<void> _saveToManifest(Song song) async {
-    final List<String> downloaded =
-        _prefs.getStringList(AppConstants.spDownloadedSongs) ?? [];
-
-    var exists = false;
-    for (final item in downloaded) {
-      final map = _safeDecodeManifest(item);
-      if (map != null && map['id'] == song.id) {
-        exists = true;
-        break;
-      }
-    }
-
-    if (!exists) {
-      downloaded.add(json.encode(song.toCacheJson()));
-      await _prefs.setStringList(AppConstants.spDownloadedSongs, downloaded);
-    }
+    final index = _manifestIndex();
+    if (index.containsKey(song.id)) return;
+    index[song.id] = json.encode(song.toCacheJson());
+    _manifestHadDirtyEntries = false;
+    await _writeManifest();
   }
 
   Future<List<Song>> getDownloadedSongs() async {
-    final List<String> downloaded =
-        _prefs.getStringList(AppConstants.spDownloadedSongs) ?? [];
-
-    // 单次遍历：同时构建解析结果与「id -> 原始条目」映射（之前 decode 两遍）
-    final parsed = <Song>[];
-    final rawById = <int, String>{};
-    for (final item in downloaded) {
-      final map = _safeDecodeManifest(item);
-      if (map == null) continue;
-      try {
-        final song = Song.fromManifest(map);
-        parsed.add(song);
-        rawById[song.id] = item;
-      } catch (_) {
-        continue;
-      }
-    }
-    if (parsed.isEmpty) {
-      if (downloaded.isNotEmpty) {
+    final index = _manifestIndex();
+    if (index.isEmpty) {
+      if (_manifestHadDirtyEntries) {
+        _manifestHadDirtyEntries = false;
         await _prefs.setStringList(AppConstants.spDownloadedSongs, []);
       }
       return [];
     }
 
-    // 并行 exists：之前串行 N 次 IO，100 首首开慢
+    final parsed = <Song>[];
+    for (final item in index.values) {
+      final map = _safeDecodeManifest(item);
+      if (map == null) continue;
+      try {
+        parsed.add(Song.fromManifest(map));
+      } catch (_) {
+        continue;
+      }
+    }
+    if (parsed.isEmpty) {
+      index.clear();
+      _manifestHadDirtyEntries = false;
+      await _writeManifest();
+      return [];
+    }
+
+    // 并行 exists：之前串行 N 次 IO，100 首首开慢；
+    // 本会话已确认过的直接走内存索引，不再重复 stat。
     final checks = await Future.wait(
       parsed.map((song) async {
+        if (_downloadedIds.contains(song.id)) {
+          return (song: song, exists: true);
+        }
         try {
           final file = await getLocalFile(song.id);
           return (song: song, exists: await file.exists());
@@ -448,29 +497,40 @@ class DownloadService {
     );
 
     final songs = <Song>[];
-    final validFiles = <String>[];
+    final validIds = <int>{};
     for (final c in checks) {
       if (c.exists) {
         songs.add(c.song);
+        validIds.add(c.song.id);
         _downloadedIds.add(c.song.id);
-        final raw = rawById[c.song.id];
-        if (raw != null) validFiles.add(raw);
       }
     }
 
-    if (validFiles.length != downloaded.length) {
-      await _prefs.setStringList(AppConstants.spDownloadedSongs, validFiles);
+    // 文件已丢失的条目从索引摘除并回写（脏条目在建表时已丢弃，一并借此次回写清掉）
+    if (_manifestHadDirtyEntries || validIds.length != index.length) {
+      _manifestHadDirtyEntries = false;
+      index.removeWhere((id, _) => !validIds.contains(id));
+      await _writeManifest();
     }
 
     return songs;
   }
 
-  /// 内存优先的已下载判断：命中内存零 IO，未命中再落盘并回填。
+  /// 内存优先的已下载判断（索引语义）：
+  /// - 已确认下载过的 id：零 IO 返回 true；
+  /// - manifest 索引中没有的 id：零 IO 返回 false（下载落盘唯一入口在
+  ///   downloadSong 且必写 manifest，故无索引即未通过本 App 下载过）；
+  /// - 索引中有但尚未确认的：落盘确认一次并回填/摘除。
   Future<bool> isDownloaded(int songId) async {
     if (_downloadedIds.contains(songId)) return true;
+    if (!_manifestIndex().containsKey(songId)) return false;
     final file = await getLocalFile(songId);
     final exists = await file.exists();
-    if (exists) _downloadedIds.add(songId);
+    if (exists) {
+      _downloadedIds.add(songId);
+    } else {
+      _manifestIndex().remove(songId);
+    }
     return exists;
   }
 
@@ -483,13 +543,9 @@ class DownloadService {
     }
     _downloadedIds.remove(songId);
 
-    final List<String> downloaded =
-        _prefs.getStringList(AppConstants.spDownloadedSongs) ?? [];
-    downloaded.removeWhere((item) {
-      final map = _safeDecodeManifest(item);
-      if (map == null) return true; // 脏数据顺手清理
-      return map['id'] == songId;
-    });
-    await _prefs.setStringList(AppConstants.spDownloadedSongs, downloaded);
+    // 只维护内存索引并整表回写：脏条目已在建表时丢弃
+    _manifestIndex().remove(songId);
+    _manifestHadDirtyEntries = false;
+    await _writeManifest();
   }
 }

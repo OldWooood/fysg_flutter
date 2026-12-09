@@ -59,7 +59,7 @@ class RecentlyPlayedService {
   // 主线程几十ms。现内存增量更新，2s 合并写一次。
   List<Song>? _memoryCache;
   Timer? _persistTimer;
-  List<String>? _pendingJson;
+  List<Song>? _pendingSongs;
 
   List<Song> _loadFromDisk() {
     final songsJson = _prefs.getStringList(AppConstants.spRecentSongs) ?? [];
@@ -81,16 +81,21 @@ class RecentlyPlayedService {
   List<Song> snapshot() => _memoryCache ??= _loadFromDisk();
 
   /// 防抖落盘：连续切歌只写一次；轻快照去歌词。
+  /// 编码必须推迟到 Timer 触发时：之前先把 500 首全量 encode 完才等防抖，
+  /// 等于防抖只省了写盘、没省主线程编码开销。
   void schedulePersist(List<Song> songs) {
-    _pendingJson = songs.map((s) => json.encode(s.toCacheJson())).toList();
+    _pendingSongs = List<Song>.unmodifiable(songs);
 
     _persistTimer?.cancel();
     _persistTimer = Timer(_persistDebounce, () async {
-      final pending = _pendingJson;
+      final pending = _pendingSongs;
       if (pending == null) return;
-      _pendingJson = null;
+      _pendingSongs = null;
       try {
-        await _prefs.setStringList(AppConstants.spRecentSongs, pending);
+        final encoded = pending
+            .map((s) => json.encode(s.toCacheJson()))
+            .toList();
+        await _prefs.setStringList(AppConstants.spRecentSongs, encoded);
       } catch (_) {
         // 忽略持久化失败
       }

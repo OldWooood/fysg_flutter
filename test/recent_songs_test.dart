@@ -83,4 +83,40 @@ void main() {
     expect(raw!.single, contains('"id":2'));
     expect(raw.single, isNot(contains('lrc')));
   });
+
+  test('schedulePersist：encode 推迟到防抖触发且只编码最终列表', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final service = RecentlyPlayedService(
+      prefs,
+      persistDebounce: const Duration(milliseconds: 20),
+    );
+    addTearDown(service.dispose);
+
+    _CountingSong.encodeCount = 0;
+    service.schedulePersist([_CountingSong(1), _CountingSong(2)]);
+    service.schedulePersist([_CountingSong(3)]);
+    // 防抖窗口内不应发生任何编码（之前先全量 encode 再等防抖）
+    expect(_CountingSong.encodeCount, 0);
+
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+
+    expect(_CountingSong.encodeCount, 1);
+    expect(
+      prefs.getStringList(AppConstants.spRecentSongs)!.single,
+      contains('"id":3'),
+    );
+  });
+}
+
+class _CountingSong extends Song {
+  _CountingSong(int id) : super(id: id, name: 'song$id');
+
+  static int encodeCount = 0;
+
+  @override
+  Map<String, dynamic> toCacheJson() {
+    encodeCount++;
+    return super.toCacheJson();
+  }
 }

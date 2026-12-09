@@ -215,7 +215,7 @@ void main() {
     expect(resA.isErr, isTrue);
     expect(resA.error!.code, 'cancelled');
     expect(resB.isOk, isTrue);
-    expect(resB.value!.single['name'], 'Song A');
+    expect(resB.value!.single.name, 'Song A');
   });
 
   test('歌单/专辑分页封面跟随动态 AssetConfig.imageBase', () async {

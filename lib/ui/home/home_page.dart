@@ -37,17 +37,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       },
     );
     _recommended.refresh();
-    _scrollController.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter >
-        AppConstants.loadMoreTriggerExtent) {
-      return;
-    }
-    // 已有 isLoadingMore/hasMore 保护，越过阈值立即加载，避免滚动停止后才触发的迟钝感
-    _recommended.loadMore();
+    attachLoadMoreTrigger(_scrollController, _recommended);
   }
 
   @override
@@ -185,7 +175,7 @@ class _RecentSection extends ConsumerWidget {
                   onPressed: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      MaterialPageRoute<void>(
                         builder: (_) => const RecentlyPlayedPage(),
                       ),
                     );

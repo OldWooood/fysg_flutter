@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -5,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fysg_flutter/api/download_service.dart';
 import 'package:fysg_flutter/models/song.dart';
+import 'package:fysg_flutter/utils/constants.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -184,5 +186,26 @@ void main() {
     expect(manifest.single.id, 2);
     expect(await service.isDownloaded(1), isFalse);
     service.dispose();
+  });
+
+  test('isDownloaded 以 manifest 索引为准：盘上孤文件不算、过期条目不算', () async {
+    final adapter = _BytesAdapter(Uint8List.fromList([1]));
+    final service = buildService(adapter);
+
+    // 盘上有文件但没有下载记录（绕过 downloadSong 直接落盘）→ 无索引不认
+    final orphan = await service.getLocalFile(9);
+    await orphan.parent.create(recursive: true);
+    await orphan.writeAsBytes(const [1, 2, 3]);
+    expect(await service.isDownloaded(9), isFalse);
+
+    // 有 manifest 条目但文件不存在 → 落盘确认不通过
+    await prefs.setStringList(AppConstants.spDownloadedSongs, [
+      json.encode(_song(10).toCacheJson()),
+    ]);
+    final service2 = buildService(adapter);
+    expect(await service2.isDownloaded(10), isFalse);
+    expect(await service2.isPrefetched(10), isFalse);
+    service.dispose();
+    service2.dispose();
   });
 }

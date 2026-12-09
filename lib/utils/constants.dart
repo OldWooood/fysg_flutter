@@ -38,6 +38,8 @@ class AppConstants {
 
   // 缓存时间
   static const Duration searchCacheTtl = Duration(seconds: 45);
+  // 歌曲详情在会话内视为常驻（LRU 容量淘汰）：TTL 仅作统一缓存 helper 的占位上限
+  static const Duration songDetailsCacheTtl = Duration(days: 3650);
   static const Duration recommendCacheTtl = Duration(minutes: 2);
   static const Duration collectionCacheTtl = Duration(minutes: 2);
 
@@ -90,6 +92,14 @@ class AppConstants {
   // 图片磁盘缓存：长列表 + 大封面双解码，限制数量与有效期
   static const int imageCacheMaxObjects = 200;
   static const Duration imageCacheStalePeriod = Duration(days: 7);
+
+  // 内存图片缓存上限（默认 100MB/1000 张）：已访问 Tab 的 IndexedStack 会钉住
+  // 已解码图片，低端机内存紧，收紧到 64MB/400 张，超出按 LRU 淘汰
+  static const int imageMemoryCacheMaxBytes = 64 * 1024 * 1024;
+  static const int imageMemoryCacheMaxCount = 400;
+
+  // 启动时等域名刷新失败兜底的最长阻塞：超时后转后台继续，不再让弱网卡 Splash 约 8s
+  static const Duration bootAssetRefreshBlockMax = Duration(seconds: 3);
 
   // 后台播放状态同步节流：之前 position ~10次/s 全量跨 isolate
   static const Duration playbackSyncMinInterval = Duration(seconds: 1);

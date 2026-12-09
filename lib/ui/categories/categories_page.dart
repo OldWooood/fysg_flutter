@@ -94,16 +94,7 @@ class _CategoryGridState extends ConsumerState<_CategoryGrid> {
       },
     );
     _controller.refresh();
-    _scrollController.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter >
-        AppConstants.loadMoreTriggerExtent) {
-      return;
-    }
-    _controller.loadMore();
+    attachLoadMoreTrigger(_scrollController, _controller);
   }
 
   @override
@@ -174,22 +165,17 @@ class _CategoryGridState extends ConsumerState<_CategoryGrid> {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(
+                      MaterialPageRoute<void>(
                         builder: (_) => PlaylistDetailPage(playlist: item),
                       ),
                     );
                   },
                   child: Container(
+                    // 无阴影：网格每卡一张，模糊阴影的栅格化代价随卡片数线性增长；
+                    // 用与背景区分的卡色本身已足够分隔
                     decoration: BoxDecoration(
                       color: Theme.of(context).cardColor,
                       borderRadius: BorderRadius.circular(12),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.06),
-                          blurRadius: 6,
-                          offset: const Offset(0, 2),
-                        ),
-                      ],
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Column(

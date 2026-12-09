@@ -71,6 +71,12 @@ flutter build apk --release --obfuscate --split-debug-info=build/symbols
 flutter build appbundle --release --obfuscate --split-debug-info=build/symbols
 ```
 
+若直接分发 APK（不上应用商店），加 `--split-per-abi` 按 ABI 分包，下载体积显著小于通用 APK：
+
+```bash
+flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols
+```
+
 崩溃还原：`flutter symbolize -i <stacktrace> -d build/symbols/app.android-arm64.symbols`
 
 > 注：Android 网络安全配置只允许 HTTPS（`android/app/src/main/res/xml/network_security_config.xml`），

@@ -1,6 +1,3 @@
-import 'dart:async';
-
-import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,7 +12,9 @@ import '../../utils/toast_utils.dart';
 import '../common/error_view.dart';
 import '../common/mini_player.dart';
 import '../common/song_list_tile.dart';
+import 'search_suggest_controller.dart';
 import 'search_suggestions.dart';
+import 'search_text_field.dart';
 
 class SearchResultsPage extends ConsumerStatefulWidget {
   final String query;
@@ -28,23 +27,25 @@ class SearchResultsPage extends ConsumerStatefulWidget {
 class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _searchController = TextEditingController();
-  Timer? _debounce;
-  CancelToken? _suggestCancel;
-  List<Map<String, dynamic>> _suggestions = [];
-  bool _isLoadingSuggestions = false;
+  late final SearchSuggestController _suggest;
   late String _currentQuery;
   late PagedListController<Song> _results;
-  int _suggestToken = 0;
 
   @override
   void initState() {
     super.initState();
     _currentQuery = widget.query;
     _searchController.text = _currentQuery;
-    _searchController.addListener(_onSearchChanged);
+    _suggest = SearchSuggestController(
+      fetcher: (query, token) => ref
+          .read(fysgServiceProvider)
+          .getSearchSuggestions(query, cancelToken: token),
+      // 输入与当前结果词相同 = 正在看结果，不打扰
+      shouldSuppress: (text) => text.isEmpty || text == _currentQuery,
+    )..attach(_searchController);
     _results = _createResultsController();
     _results.refresh();
-    _scrollController.addListener(_onScroll);
+    attachLoadMoreTrigger(_scrollController, _results);
   }
 
   PagedListController<Song> _createResultsController() {
@@ -60,82 +61,15 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
     );
   }
 
-  void _onSearchChanged() {
-    // We only show suggestions if the text is different from the current search results query
-    final query = _searchController.text;
-    if (query == _currentQuery) {
-      if (mounted) {
-        setState(() {
-          _suggestions = [];
-          _isLoadingSuggestions = false;
-        });
-      }
-      return;
-    }
-
-    _debounce?.cancel();
-    _debounce = Timer(AppConstants.searchDebounceMs, () async {
-      final q = _searchController.text;
-      if (q.isEmpty || q == _currentQuery) {
-        if (mounted) {
-          setState(() {
-            _suggestions = [];
-            _isLoadingSuggestions = false;
-          });
-        }
-        return;
-      }
-      final token = ++_suggestToken;
-      _suggestCancel?.cancel('new query');
-      final cancelToken = CancelToken();
-      _suggestCancel = cancelToken;
-
-      if (mounted) setState(() => _isLoadingSuggestions = true);
-      try {
-        final result = await ref
-            .read(fysgServiceProvider)
-            .getSearchSuggestions(q, cancelToken: cancelToken);
-
-        if (!mounted || token != _suggestToken) return;
-
-        result.when(
-          ok: (suggestions) {
-            setState(() {
-              _suggestions = suggestions;
-              _isLoadingSuggestions = false;
-            });
-          },
-          err: (error) {
-            if (error.code == 'cancelled') return;
-            setState(() => _isLoadingSuggestions = false);
-          },
-        );
-      } catch (e) {
-        if (mounted) setState(() => _isLoadingSuggestions = false);
-      }
-    });
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter >
-        AppConstants.loadMoreTriggerExtent) {
-      return;
-    }
-    _results.loadMore();
-  }
-
   Future<void> _newSearch(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty || trimmed == _currentQuery) return;
     FocusScope.of(context).unfocus();
 
-    await ref.read(searchHistoryServiceProvider).addQuery(trimmed);
-    ref.invalidate(searchHistoryProvider);
+    await ref.read(searchHistoryProvider.notifier).addQuery(trimmed);
 
     setState(() {
       _currentQuery = trimmed;
-      _suggestions = [];
       _results.dispose();
       _results = _createResultsController();
     });
@@ -145,11 +79,9 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
 
   @override
   void dispose() {
-    _searchController.removeListener(_onSearchChanged);
+    _suggest.dispose();
     _searchController.dispose();
     _scrollController.dispose();
-    _debounce?.cancel();
-    _suggestCancel?.cancel('dispose');
     _results.dispose();
     super.dispose();
   }
@@ -171,30 +103,9 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
               Icon(Icons.search, color: Theme.of(context).hintColor, size: 20),
               const SizedBox(width: 8),
               Expanded(
-                // 输入框局部重建：之前 onChanged 整页 setState
-                child: ListenableBuilder(
-                  listenable: _searchController,
-                  builder: (context, _) => TextField(
-                    controller: _searchController,
-                    style: const TextStyle(fontSize: 16),
-                    textAlignVertical: TextAlignVertical.center,
-                    textInputAction: TextInputAction.search,
-                    decoration: InputDecoration(
-                      hintText: AppLocalizations.of(context).searchHint,
-                      border: InputBorder.none,
-                      isDense: true,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                      suffixIcon: _searchController.text.isNotEmpty
-                          ? IconButton(
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
-                              icon: const Icon(Icons.clear, size: 20),
-                              onPressed: _searchController.clear,
-                            )
-                          : null,
-                    ),
-                    onSubmitted: _newSearch,
-                  ),
+                child: SearchTextField(
+                  controller: _searchController,
+                  onSubmitted: _newSearch,
                 ),
               ),
             ],
@@ -219,7 +130,11 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
             Expanded(
               // 建议/结果切换只重建列表区，不碰 AppBar 与 MiniPlayer
               child: ListenableBuilder(
-                listenable: Listenable.merge([_searchController, _results]),
+                listenable: Listenable.merge([
+                  _searchController,
+                  _results,
+                  _suggest,
+                ]),
                 builder: (context, _) {
                   final showSuggestions =
                       _searchController.text.isNotEmpty &&
@@ -286,17 +201,17 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
   }
 
   Widget _buildSuggestions() {
-    if (_isLoadingSuggestions ||
-        (_suggestions.isEmpty &&
+    if (_suggest.isLoading ||
+        (_suggest.suggestions.isEmpty &&
             _searchController.text.isNotEmpty &&
-            _debounce?.isActive == true)) {
+            _suggest.isDebouncing)) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_suggestions.isEmpty && _searchController.text.isNotEmpty) {
+    if (_suggest.suggestions.isEmpty && _searchController.text.isNotEmpty) {
       return Center(child: Text(AppLocalizations.of(context).noResults));
     }
     return SearchSuggestionsList(
-      suggestions: _suggestions,
+      suggestions: _suggest.suggestions,
       highlight: true,
       query: _searchController.text,
       onSelect: _newSearch,

@@ -24,7 +24,7 @@ class MiniPlayer extends ConsumerWidget {
     return GestureDetector(
       onTap: () {
         Navigator.of(context).push(
-          MaterialPageRoute(
+          MaterialPageRoute<void>(
             builder: (context) => const PlayerPage(),
             fullscreenDialog: true,
           ),
@@ -45,7 +45,7 @@ class MiniPlayer extends ConsumerWidget {
         final velocity = details.primaryVelocity ?? 0;
         if (velocity < -400) {
           Navigator.of(context).push(
-            MaterialPageRoute(
+            MaterialPageRoute<void>(
               builder: (context) => const PlayerPage(),
               fullscreenDialog: true,
             ),
@@ -56,17 +56,13 @@ class MiniPlayer extends ConsumerWidget {
         constraints: const BoxConstraints(minHeight: 80),
         decoration: BoxDecoration(
           color: backgroundColor,
+          // 单层阴影：双层大模糊阴影在低端机上每帧重绘代价明显
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.16),
+              color: Colors.black.withValues(alpha: 0.14),
               blurRadius: 16,
               spreadRadius: 1,
               offset: const Offset(0, -4),
-            ),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.08),
-              blurRadius: 28,
-              offset: const Offset(0, -10),
             ),
           ],
         ),
@@ -199,7 +195,7 @@ class MiniPlayer extends ConsumerWidget {
                                 minHeight: 48,
                               ),
                               onPressed: () {
-                                showModalBottomSheet(
+                                showModalBottomSheet<void>(
                                   context: context,
                                   isScrollControlled: true,
                                   backgroundColor: Colors.transparent,

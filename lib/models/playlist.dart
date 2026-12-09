@@ -8,7 +8,7 @@ class Playlist {
   final int? count; // Song count or play count depending on context
   final String type; // 'album', 'playlist'
 
-  Playlist({
+  const Playlist({
     required this.id,
     required this.name,
     this.cover,
@@ -94,4 +94,18 @@ class Playlist {
       'type': type,
     };
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is Playlist &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          name == other.name &&
+          cover == other.cover &&
+          count == other.count &&
+          type == other.type;
+
+  @override
+  int get hashCode => Object.hash(id, name, cover, count, type);
 }

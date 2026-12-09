@@ -92,6 +92,7 @@ class Song {
     final rawName = json['name'];
     final name = rawName == null ? '' : '$rawName';
 
+    final rawLyrics = json['lyrics'];
     return Song(
       id: parsedId,
       // artist 为空时由 UI 层用 l10n.unknownArtist 兜底，不在此硬编码英文
@@ -100,7 +101,7 @@ class Song {
       album: albumName,
       cover: coverUrl,
       url: audioUrl,
-      lyrics: json['lyrics'],
+      lyrics: rawLyrics == null ? null : '$rawLyrics',
     );
   }
 

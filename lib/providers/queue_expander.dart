@@ -34,8 +34,9 @@ class QueueExpander {
       final local = await _downloads.getLocalFile(song.id);
       return AudioSource.file(local.path);
     }
-    final prefetched = await _downloads.getPrefetchFile(song.id);
-    if (await prefetched.exists()) {
+    // 索引负例零 IO：不在预取索引中的歌曲不再逐首 exists()（整队展开的 IO 大头）
+    if (await _downloads.isPrefetched(song.id)) {
+      final prefetched = await _downloads.getPrefetchFile(song.id);
       return AudioSource.file(prefetched.path);
     }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart';
 
@@ -13,6 +14,7 @@ import '../utils/app_log.dart';
 import '../utils/constants.dart';
 import 'prefetch_manager.dart';
 import 'queue_expander.dart';
+import 'queue_logic.dart';
 import 'queue_persistence.dart';
 import 'shared_preferences_provider.dart';
 import 'song_resolver.dart';
@@ -98,6 +100,32 @@ class FysgPlayerState {
       speed: speed ?? this.speed,
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is FysgPlayerState &&
+          runtimeType == other.runtimeType &&
+          isPlaying == other.isPlaying &&
+          currentSong == other.currentSong &&
+          position == other.position &&
+          duration == other.duration &&
+          listEquals(queue, other.queue) &&
+          currentIndex == other.currentIndex &&
+          mode == other.mode &&
+          speed == other.speed;
+
+  @override
+  int get hashCode => Object.hash(
+    isPlaying,
+    currentSong,
+    position,
+    duration,
+    Object.hashAll(queue),
+    currentIndex,
+    mode,
+    speed,
+  );
 }
 
 class PlayerNotifier extends Notifier<FysgPlayerState>
@@ -131,7 +159,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
   static const _positionPersistInterval = Duration(seconds: 5);
 
   // Stream 订阅管理，防止内存泄漏
-  final List<StreamSubscription> _subscriptions = [];
+  final List<StreamSubscription<dynamic>> _subscriptions = [];
   bool _isDisposed = false;
   bool _initialized = false;
 
@@ -362,7 +390,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     } catch (e) {
       AppLog.d("Error playing song (retry $retryCount): $e");
       if (retryCount < AppConstants.maxSongLoadRetries) {
-        await Future.delayed(const Duration(seconds: 1));
+        await Future<void>.delayed(const Duration(seconds: 1));
         return playSong(song, keepQueue: keepQueue, retryCount: retryCount + 1);
       }
       _handleSongLoadFailure('play_song_failed');
@@ -459,7 +487,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       case PlaybackMode.single:
         return null;
       case PlaybackMode.sequence:
-        return (state.currentIndex + 1) % state.queue.length;
+        return cyclicNextIndex(state.currentIndex, state.queue.length);
       case PlaybackMode.shuffle:
         return _audioPlayer.nextIndex;
     }
@@ -517,19 +545,13 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     if (index < 0 || index >= songs.length) return;
 
     // 超长队列截断：以点击位置为中心保留窗口，避免 500 首全量解析 + 快照膨胀
-    var effectiveSongs = songs;
-    var effectiveIndex = index;
-    if (songs.length > AppConstants.maxQueueItems) {
-      var start = (index - 20).clamp(0, songs.length - 1);
-      var end = (start + AppConstants.maxQueueItems).clamp(0, songs.length);
-      if (end - start < AppConstants.maxQueueItems) {
-        start = (end - AppConstants.maxQueueItems).clamp(0, songs.length);
-      }
-      effectiveSongs = songs.sublist(start, end);
-      effectiveIndex = index - start;
-    }
-    final songsToPlay = effectiveSongs;
-    index = effectiveIndex;
+    final window = centeredQueueWindow<Song>(
+      songs,
+      index,
+      maxItems: AppConstants.maxQueueItems,
+    );
+    final songsToPlay = window.window;
+    index = window.index;
 
     final buildToken = ++_queueBuildToken;
     final preferred = await _expander.buildEntry(songsToPlay[index]);
@@ -1075,12 +1097,12 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     }
     // 后台展开尚未完成时，_audioPlayer 里只有首曲，直接按队列索引切过去
     if (_audioPlayer.sequence.length < state.queue.length) {
-      final nextIndex = (state.currentIndex + 1) % state.queue.length;
+      final nextIndex = cyclicNextIndex(state.currentIndex, state.queue.length);
       unawaited(logQueue(List<Song>.from(state.queue), nextIndex));
       return;
     }
     if (auto && state.mode == PlaybackMode.single && state.queue.length > 1) {
-      final nextIndex = (state.currentIndex + 1) % state.queue.length;
+      final nextIndex = cyclicNextIndex(state.currentIndex, state.queue.length);
       _audioPlayer.seek(Duration.zero, index: nextIndex);
       _audioPlayer.play();
       return;
@@ -1091,8 +1113,10 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
   void previous() {
     if (state.queue.length > 1 &&
         _audioPlayer.sequence.length < state.queue.length) {
-      final prevIndex =
-          (state.currentIndex - 1 + state.queue.length) % state.queue.length;
+      final prevIndex = cyclicPreviousIndex(
+        state.currentIndex,
+        state.queue.length,
+      );
       unawaited(logQueue(List<Song>.from(state.queue), prevIndex));
       return;
     }
@@ -1123,9 +1147,14 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
 
     final nextQueue = List<Song>.from(state.queue)..removeAt(index);
     final isPlayerSynced = _audioPlayer.sequence.length == state.queue.length;
+    final plan = queueRemovalPlan(
+      queueLength: state.queue.length,
+      currentIndex: state.currentIndex,
+      removeIndex: index,
+    );
 
     if (index < state.currentIndex) {
-      final newIndex = state.currentIndex - 1;
+      final newIndex = plan.newCurrentIndex;
       if (isPlayerSynced) {
         _suppressIndexSync = true;
         try {
@@ -1148,7 +1177,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       _persistQueueCache();
     } else {
       // 移除的是当前正在播放的歌曲
-      final newIndex = index >= nextQueue.length ? 0 : index;
+      final newIndex = plan.newCurrentIndex;
       if (isPlayerSynced) {
         _suppressIndexSync = true;
         try {

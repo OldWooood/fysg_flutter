@@ -11,6 +11,7 @@ import '../../models/song.dart';
 import '../../providers/player_provider.dart';
 import '../../utils/constants.dart';
 import '../../utils/cover_palette.dart';
+import '../../utils/lru_cache.dart';
 import '../../utils/lyrics.dart';
 import '../../utils/toast_utils.dart';
 import '../common/song_cover.dart';
@@ -263,22 +264,12 @@ class _PlayerBackground extends StatefulWidget {
 
 class _PlayerBackgroundState extends State<_PlayerBackground> {
   // 有界 LRU：之前是无界静态 Map，切歌越多内存越大
-  static final _paletteCache = <String, Color>{};
-  static final _paletteOrder = <String>[];
+  static final _paletteCache = LruCache<String, Color>(
+    maxEntries: AppConstants.paletteCacheMaxEntries,
+  );
   static const _fallbackColor = Color(0xFF20242E);
   Color _dominantColor = _fallbackColor;
   int _extractToken = 0;
-
-  static void _putPalette(String url, Color color) {
-    _paletteCache.remove(url);
-    _paletteOrder.remove(url);
-    _paletteCache[url] = color;
-    _paletteOrder.add(url);
-    while (_paletteOrder.length > AppConstants.paletteCacheMaxEntries) {
-      final evicted = _paletteOrder.removeAt(0);
-      _paletteCache.remove(evicted);
-    }
-  }
 
   @override
   void initState() {
@@ -290,7 +281,9 @@ class _PlayerBackgroundState extends State<_PlayerBackground> {
   void didUpdateWidget(covariant _PlayerBackground oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.coverUrl != widget.coverUrl) {
-      _dominantColor = _paletteCache[widget.coverUrl] ?? _fallbackColor;
+      final url = widget.coverUrl;
+      _dominantColor =
+          (url == null ? null : _paletteCache.get(url)) ?? _fallbackColor;
       _extractPalette();
     }
   }
@@ -302,7 +295,7 @@ class _PlayerBackgroundState extends State<_PlayerBackground> {
       if (mounted) setState(() => _dominantColor = _fallbackColor);
       return;
     }
-    final cached = _paletteCache[url];
+    final cached = _paletteCache.get(url);
     if (cached != null) {
       if (mounted) setState(() => _dominantColor = cached);
       return;
@@ -310,12 +303,12 @@ class _PlayerBackgroundState extends State<_PlayerBackground> {
     try {
       // 切歌后延迟到空闲帧 + isolate 内解码统计，避免封面切换瞬间卡帧；
       // token 防止快速切歌时旧任务覆盖新封面颜色。
-      await Future.delayed(const Duration(milliseconds: 300));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
       if (token != _extractToken || !mounted) return;
       final color = await extractCoverColor(url);
       if (token != _extractToken || !mounted) return;
       if (color != null) {
-        _putPalette(url, color);
+        _paletteCache.put(url, color);
         setState(() => _dominantColor = color);
       }
     } catch (_) {
@@ -447,11 +440,14 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
 
   @override
   Widget build(BuildContext context) {
-    // 秒级订阅：之前 watch Duration 全精度，100ms 重建整个歌词列表
-    final positionSeconds = ref.watch(
-      playerProvider.select((s) => s.position.inSeconds),
+    // 只订阅「当前歌词行索引」：之前订阅秒级 position，每秒重建整个列表，
+    // 且行时间戳带小数秒时高亮最多迟 1s。索引不变（同一行内）不重建，
+    // 跨行（通常 3~5s 一次）才重建并触发滚动到行首。
+    final currentIndex = ref.watch(
+      playerProvider.select(
+        (s) => findCurrentLyricIndex(widget.lyrics, s.position),
+      ),
     );
-    final position = Duration(seconds: positionSeconds);
     // 跟随系统字体缩放：之前固定 24/18，大字体用户看不清
     final textScaleFactor = _textScaleFactor(context).clamp(0.8, 1.6);
     final onSurface = Theme.of(context).colorScheme.onSurface;
@@ -466,7 +462,6 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
       );
     }
 
-    final currentIndex = findCurrentLyricIndex(widget.lyrics, position);
     if (currentIndex != -1 && widget.active) {
       _scheduleScrollToCurrentLine(currentIndex);
     }
@@ -709,7 +704,7 @@ class _ControlsSection extends ConsumerWidget {
             icon: Icons.playlist_play,
             label: l10n.playlist,
             onPressed: () {
-              showModalBottomSheet(
+              showModalBottomSheet<void>(
                 context: context,
                 isScrollControlled: true,
                 backgroundColor: Colors.transparent,

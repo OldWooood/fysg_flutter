@@ -52,7 +52,7 @@ void main() {
         MaterialApp(
           locale: const Locale('zh'),
           localizationsDelegates: const [
-            AppLocalizationsDelegate(),
+            AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,
@@ -76,7 +76,7 @@ void main() {
         MaterialApp(
           locale: const Locale('en'),
           localizationsDelegates: const [
-            AppLocalizationsDelegate(),
+            AppLocalizations.delegate,
             GlobalMaterialLocalizations.delegate,
             GlobalWidgetsLocalizations.delegate,
             GlobalCupertinoLocalizations.delegate,

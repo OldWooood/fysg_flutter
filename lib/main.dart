@@ -12,9 +12,15 @@ import 'providers/theme_provider.dart';
 import 'ui/main_screen.dart';
 import 'ui/theme/app_theme.dart';
 import 'utils/app_log.dart';
+import 'utils/constants.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 收紧内存图片缓存上限（默认约 100MB）：长列表滚动 + 已访问 Tab 钉住解码图，
+  // 低端机上容易把内存吃满，64MB 上限外按 LRU 淘汰
+  final imageCache = PaintingBinding.instance.imageCache;
+  imageCache.maximumSizeBytes = AppConstants.imageMemoryCacheMaxBytes;
+  imageCache.maximumSize = AppConstants.imageMemoryCacheMaxCount;
   await bootAndRun();
 }
 
@@ -40,11 +46,20 @@ Future<void> bootAndRun() async {
     errors.add('$e');
   }
 
-  // 资源域名刷新与音频初始化互不依赖：并行执行，
-  // 最坏等待从 5+8+8s 串行降到首段 + 8s。
+  // 资源域名刷新与音频初始化互不依赖：并行执行。
+  // 域名刷新只阻塞等待上限时长，超时后转后台继续（旧域名在 prefs 里可用，
+  // 已解析的列表项可能用到旧域名，下一次请求自然跟上），避免弱网卡 Splash 约 8s。
+  final domainRefresh = prefs == null ? null : _refreshAssetDomains(prefs);
+  final guardedRefresh = domainRefresh?.catchError((Object e, StackTrace st) {
+    AppLog.d('Boot asset domains refresh failed: $e');
+  });
   await Future.wait([
     _initAudio(errors),
-    if (prefs != null) _refreshAssetDomains(prefs),
+    if (guardedRefresh != null)
+      guardedRefresh.timeout(
+        AppConstants.bootAssetRefreshBlockMax,
+        onTimeout: () {},
+      ),
   ]);
 
   runApp(
@@ -117,7 +132,7 @@ class MyApp extends ConsumerWidget {
       return MaterialApp(
         debugShowCheckedModeBanner: false,
         localizationsDelegates: const [
-          AppLocalizationsDelegate(),
+          AppLocalizations.delegate,
           GlobalMaterialLocalizations.delegate,
           GlobalWidgetsLocalizations.delegate,
           GlobalCupertinoLocalizations.delegate,
@@ -153,7 +168,7 @@ class MyApp extends ConsumerWidget {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       localizationsDelegates: const [
-        AppLocalizationsDelegate(),
+        AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,

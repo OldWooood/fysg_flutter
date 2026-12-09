@@ -23,6 +23,12 @@ jobs:
           channel: stable
           cache: true
 
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -34,3 +40,8 @@ jobs:
 
       - name: Run tests
         run: flutter test
+
+      # APK 构建冒烟：analyze/test 测不到 Manifest/Gradle/插件注册层的问题
+      # （此前 shared_preferences_android 升级曾导致 Release 启动崩溃）
+      - name: Build debug APK
+        run: flutter build apk --debug

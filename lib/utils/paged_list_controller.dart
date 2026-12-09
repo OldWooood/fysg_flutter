@@ -1,12 +1,30 @@
 import 'dart:collection';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart';
 
 import '../api/fysg_service.dart' show PagedList;
+import 'constants.dart';
 import 'result.dart';
 
 typedef PageFetcher<T> =
     Future<Result<PagedList<T>, AppError>> Function(int page);
+
+/// 给滚动控制器挂触底加载：首页推荐/搜索结果/分类/歌单详情四页共用
+/// （之前各写一份 _onScroll）。越过阈值立即加载，已有 isLoadingMore/hasMore
+/// 保护，避免滚动停下后才触发的迟钝感。
+void attachLoadMoreTrigger<T>(
+  ScrollController scrollController,
+  PagedListController<T> paged,
+) {
+  scrollController.addListener(() {
+    if (!scrollController.hasClients) return;
+    if (scrollController.position.extentAfter >
+        AppConstants.loadMoreTriggerExtent) {
+      return;
+    }
+    paged.loadMore();
+  });
+}
 
 /// 分页列表状态机：首页推荐 / 搜索结果 / 分类专辑歌单 / 歌单详情四处共用。
 ///

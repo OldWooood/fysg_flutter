@@ -1,226 +1,506 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:intl/intl.dart' as intl;
 
-class AppLocalizations {
-  AppLocalizations(this.locale);
+import 'app_localizations_en.dart';
+import 'app_localizations_zh.dart';
 
-  final Locale locale;
+// ignore_for_file: type=lint
+
+/// Callers can lookup localized strings with an instance of AppLocalizations
+/// returned by `AppLocalizations.of(context)`.
+///
+/// Applications need to include `AppLocalizations.delegate()` in their app's
+/// `localizationDelegates` list, and the locales they support in the app's
+/// `supportedLocales` list. For example:
+///
+/// ```dart
+/// import 'l10n/app_localizations.dart';
+///
+/// return MaterialApp(
+///   localizationsDelegates: AppLocalizations.localizationsDelegates,
+///   supportedLocales: AppLocalizations.supportedLocales,
+///   home: MyApplicationHome(),
+/// );
+/// ```
+///
+/// ## Update pubspec.yaml
+///
+/// Please make sure to update your pubspec.yaml to include the following
+/// packages:
+///
+/// ```yaml
+/// dependencies:
+///   # Internationalization support.
+///   flutter_localizations:
+///     sdk: flutter
+///   intl: any # Use the pinned version from flutter_localizations
+///
+///   # Rest of dependencies
+/// ```
+///
+/// ## iOS Applications
+///
+/// iOS applications define key application metadata, including supported
+/// locales, in an Info.plist file that is built into the application bundle.
+/// To configure the locales supported by your app, you’ll need to edit this
+/// file.
+///
+/// First, open your project’s ios/Runner.xcworkspace Xcode workspace file.
+/// Then, in the Project Navigator, open the Info.plist file under the Runner
+/// project’s Runner folder.
+///
+/// Next, select the Information Property List item, select Add Item from the
+/// Editor menu, then select Localizations from the pop-up menu.
+///
+/// Select and expand the newly-created Localizations item then, for each
+/// locale your application supports, add a new item and select the locale
+/// you wish to add from the pop-up menu in the Value field. This list should
+/// be consistent with the languages listed in the AppLocalizations.supportedLocales
+/// property.
+abstract class AppLocalizations {
+  AppLocalizations(String locale)
+    : localeName = intl.Intl.canonicalizedLocale(locale.toString());
+
+  final String localeName;
 
   static AppLocalizations of(BuildContext context) {
     return Localizations.of<AppLocalizations>(context, AppLocalizations)!;
   }
 
-  static const _localizedValues = {
-    'en': {
-      'home': 'Home',
-      'browse': 'Browse',
-      'search': 'Search',
-      'mine': 'Mine',
-      'app_title': 'Gospel Songs',
-      'recommended': 'Recommended',
-      'recently_played': 'Recently Played',
-      'see_all': 'See All',
-      'history': 'History',
-      'downloaded': 'Downloaded',
-      'play_all': 'Play All',
-      'no_history': 'No history yet',
-      'no_downloads': 'No downloads yet',
-      'no_lyrics': 'No Lyrics Available',
-      'search_hint': 'Search songs',
-      'albums': 'Albums',
-      'playlists': 'Playlists',
-      'song_tab': 'Song',
-      'lyrics_tab': 'Lyrics',
-      'search_action': 'Search',
-      'no_results': 'No results found',
-      'search_history': 'Search History',
-      'clear_history': 'Clear History',
-      'download_started': 'Download started',
-      'already_downloaded': 'Already downloaded',
-      'download': 'Download',
-      'playlist': 'Playlist',
-      'loop_order': 'Order',
-      'loop_shuffle': 'Shuffle',
-      'loop_single': 'Loop One',
-      'favorites': 'Playlist Favorites',
-      'add_favorite': 'Add to Favorites',
-      'remove_favorite': 'Remove Favorite',
-      'no_favorites': 'No favorites yet',
-      'retry': 'Retry',
-      'load_failed': 'Failed to load',
-      'unknown': 'Unknown',
-      'unknown_artist': 'Unknown Artist',
-      'search_empty_hint': 'Search songs, albums or artists',
-      'share': 'Share',
-      'share_text_song': 'Recommended a gospel song: ',
-      'play': 'Play',
-      'pause': 'Pause',
-      'empty_playlist': 'This playlist is empty',
-      'cancel': 'Cancel',
-      'confirm': 'Confirm',
-      'clear_history_confirm': 'Clear all search history?',
-      'deleted': 'Deleted',
-      'theme': 'Theme',
-      'theme_system': 'System',
-      'theme_light': 'Light',
-      'theme_dark': 'Dark',
-      'error_timeout': 'Request timed out, check network and retry',
-      'error_rate_limited': 'Too many requests, try again later',
-      'error_forbidden': 'Access denied, try again later',
-      'error_server': 'Server error, try again later',
-      'error_network': 'Network failed, try again later',
-      'error_cache': 'Cache failed',
-      'download_failed': 'Download failed',
-      'remove_from_queue': 'Remove from queue',
-    },
-    'zh': {
-      'home': '首页',
-      'browse': '发现',
-      'search': '搜索',
-      'mine': '我的',
-      'app_title': '福音诗歌',
-      'recommended': '每日推荐',
-      'recently_played': '最近播放',
-      'see_all': '查看全部',
-      'history': '播放历史',
-      'downloaded': '已下载',
-      'play_all': '全部播放',
-      'no_history': '暂无播放记录',
-      'no_downloads': '暂无下载内容',
-      'no_lyrics': '暂无歌词',
-      'search_hint': '搜索歌曲',
-      'albums': '专辑',
-      'playlists': '歌单',
-      'song_tab': '音乐',
-      'lyrics_tab': '歌词',
-      'search_action': '搜索',
-      'no_results': '未找到相关结果',
-      'search_history': '搜索历史',
-      'clear_history': '清空记录',
-      'download_started': '开始下载',
-      'already_downloaded': '文件已存在',
-      'download': '下载',
-      'playlist': '列表',
-      'loop_order': '顺序',
-      'loop_shuffle': '随机',
-      'loop_single': '单曲',
-      'favorites': '歌单收藏',
-      'add_favorite': '收藏',
-      'remove_favorite': '取消收藏',
-      'no_favorites': '暂无收藏',
-      'retry': '重试',
-      'load_failed': '加载失败',
-      'unknown': '未知',
-      'unknown_artist': '未知歌手',
-      'search_empty_hint': '搜索歌曲、专辑或歌手',
-      'share': '分享',
-      'share_text_song': '推荐一首福音诗歌：',
-      'play': '播放',
-      'pause': '暂停',
-      'empty_playlist': '这个歌单是空的',
-      'cancel': '取消',
-      'confirm': '确定',
-      'clear_history_confirm': '确定清空全部搜索历史？',
-      'deleted': '已删除',
-      'theme': '主题',
-      'theme_system': '跟随系统',
-      'theme_light': '浅色',
-      'theme_dark': '深色',
-      'error_timeout': '请求超时，请检查网络后重试',
-      'error_rate_limited': '请求过于频繁，请稍后重试',
-      'error_forbidden': '访问被拒绝，请稍后重试',
-      'error_server': '服务器错误，请稍后重试',
-      'error_network': '网络连接失败，请稍后重试',
-      'error_cache': '缓存操作失败',
-      'download_failed': '下载失败',
-      'remove_from_queue': '从列表中移除',
-    },
-  };
+  static const LocalizationsDelegate<AppLocalizations> delegate =
+      _AppLocalizationsDelegate();
 
-  static String _get(Locale locale, String key) {
-    // 未知语言回退到英文，避免 `!` 强解崩溃（如 zh_Hant / ja 等系统语言）
-    final table =
-        _localizedValues[locale.languageCode] ?? _localizedValues['en']!;
-    return table[key] ?? _localizedValues['en']![key] ?? key;
-  }
+  /// A list of this localizations delegate along with the default localizations
+  /// delegates.
+  ///
+  /// Returns a list of localizations delegates containing this delegate along with
+  /// GlobalMaterialLocalizations.delegate, GlobalCupertinoLocalizations.delegate,
+  /// and GlobalWidgetsLocalizations.delegate.
+  ///
+  /// Additional delegates can be added by appending to this list in
+  /// MaterialApp. This list does not have to be used at all if a custom list
+  /// of delegates is preferred or required.
+  static const List<LocalizationsDelegate<dynamic>> localizationsDelegates =
+      <LocalizationsDelegate<dynamic>>[
+        delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+      ];
 
-  String get home => _get(locale, 'home');
-  String get browse => _get(locale, 'browse');
-  String get search => _get(locale, 'search');
-  String get mine => _get(locale, 'mine');
-  String get appTitle => _get(locale, 'app_title');
-  String get recommended => _get(locale, 'recommended');
-  String get recentlyPlayed => _get(locale, 'recently_played');
-  String get seeAll => _get(locale, 'see_all');
-  String get history => _get(locale, 'history');
-  String get downloaded => _get(locale, 'downloaded');
-  String get playAll => _get(locale, 'play_all');
-  String get noHistory => _get(locale, 'no_history');
-  String get noDownloads => _get(locale, 'no_downloads');
-  String get noLyrics => _get(locale, 'no_lyrics');
-  String get searchHint => _get(locale, 'search_hint');
-  String get albums => _get(locale, 'albums');
-  String get playlists => _get(locale, 'playlists');
-  String get songTab => _get(locale, 'song_tab');
-  String get lyricsTab => _get(locale, 'lyrics_tab');
-  String get searchAction => _get(locale, 'search_action');
-  String get noResults => _get(locale, 'no_results');
-  String get searchHistory => _get(locale, 'search_history');
-  String get clearHistory => _get(locale, 'clear_history');
-  String get downloadStarted => _get(locale, 'download_started');
-  String get alreadyDownloaded => _get(locale, 'already_downloaded');
-  String get download => _get(locale, 'download');
-  String get playlist => _get(locale, 'playlist');
-  String get loopOrder => _get(locale, 'loop_order');
-  String get loopShuffle => _get(locale, 'loop_shuffle');
-  String get loopSingle => _get(locale, 'loop_single');
-  String get favorites => _get(locale, 'favorites');
-  String get addFavorite => _get(locale, 'add_favorite');
-  String get removeFavorite => _get(locale, 'remove_favorite');
-  String get noFavorites => _get(locale, 'no_favorites');
-  String get retry => _get(locale, 'retry');
-  String get loadFailed => _get(locale, 'load_failed');
-  String get unknown => _get(locale, 'unknown');
-  String get unknownArtist => _get(locale, 'unknown_artist');
-  String get searchEmptyHint => _get(locale, 'search_empty_hint');
-  String get share => _get(locale, 'share');
-  String get play => _get(locale, 'play');
-  String get pause => _get(locale, 'pause');
-  String shareTextSong(String song) =>
-      '${_get(locale, 'share_text_song')}$song';
-  String get emptyPlaylist => _get(locale, 'empty_playlist');
-  String get cancel => _get(locale, 'cancel');
-  String get confirm => _get(locale, 'confirm');
-  String get clearHistoryConfirm => _get(locale, 'clear_history_confirm');
-  String get deleted => _get(locale, 'deleted');
-  String get theme => _get(locale, 'theme');
-  String get themeSystem => _get(locale, 'theme_system');
-  String get themeLight => _get(locale, 'theme_light');
-  String get themeDark => _get(locale, 'theme_dark');
-  String get errorTimeout => _get(locale, 'error_timeout');
-  String get errorRateLimited => _get(locale, 'error_rate_limited');
-  String get errorForbidden => _get(locale, 'error_forbidden');
-  String get errorServer => _get(locale, 'error_server');
-  String get errorNetwork => _get(locale, 'error_network');
-  String get errorCache => _get(locale, 'error_cache');
-  String get downloadFailed => _get(locale, 'download_failed');
-  String get removeFromQueue => _get(locale, 'remove_from_queue');
-  String songCount(int count) =>
-      locale.languageCode == 'zh' ? '$count 首' : '$count songs';
-  String errorNotFound(String resource) =>
-      '$resource${locale.languageCode == 'zh' ? '不存在' : ' not found'}';
+  /// A list of this localizations delegate's supported locales.
+  static const List<Locale> supportedLocales = <Locale>[
+    Locale('en'),
+    Locale('zh'),
+  ];
+
+  /// No description provided for @home.
+  ///
+  /// In en, this message translates to:
+  /// **'Home'**
+  String get home;
+
+  /// No description provided for @browse.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse'**
+  String get browse;
+
+  /// No description provided for @search.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get search;
+
+  /// No description provided for @mine.
+  ///
+  /// In en, this message translates to:
+  /// **'Mine'**
+  String get mine;
+
+  /// No description provided for @appTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Gospel Songs'**
+  String get appTitle;
+
+  /// No description provided for @recommended.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended'**
+  String get recommended;
+
+  /// No description provided for @recentlyPlayed.
+  ///
+  /// In en, this message translates to:
+  /// **'Recently Played'**
+  String get recentlyPlayed;
+
+  /// No description provided for @seeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'See All'**
+  String get seeAll;
+
+  /// No description provided for @history.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get history;
+
+  /// No description provided for @downloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Downloaded'**
+  String get downloaded;
+
+  /// No description provided for @playAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Play All'**
+  String get playAll;
+
+  /// No description provided for @noHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'No history yet'**
+  String get noHistory;
+
+  /// No description provided for @noDownloads.
+  ///
+  /// In en, this message translates to:
+  /// **'No downloads yet'**
+  String get noDownloads;
+
+  /// No description provided for @noLyrics.
+  ///
+  /// In en, this message translates to:
+  /// **'No Lyrics Available'**
+  String get noLyrics;
+
+  /// No description provided for @searchHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search songs'**
+  String get searchHint;
+
+  /// No description provided for @albums.
+  ///
+  /// In en, this message translates to:
+  /// **'Albums'**
+  String get albums;
+
+  /// No description provided for @playlists.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlists'**
+  String get playlists;
+
+  /// No description provided for @songTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Song'**
+  String get songTab;
+
+  /// No description provided for @lyricsTab.
+  ///
+  /// In en, this message translates to:
+  /// **'Lyrics'**
+  String get lyricsTab;
+
+  /// No description provided for @searchAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Search'**
+  String get searchAction;
+
+  /// No description provided for @noResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No results found'**
+  String get noResults;
+
+  /// No description provided for @searchHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Search History'**
+  String get searchHistory;
+
+  /// No description provided for @clearHistory.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear History'**
+  String get clearHistory;
+
+  /// No description provided for @downloadStarted.
+  ///
+  /// In en, this message translates to:
+  /// **'Download started'**
+  String get downloadStarted;
+
+  /// No description provided for @alreadyDownloaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Already downloaded'**
+  String get alreadyDownloaded;
+
+  /// No description provided for @download.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get download;
+
+  /// No description provided for @playlist.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlist'**
+  String get playlist;
+
+  /// No description provided for @loopOrder.
+  ///
+  /// In en, this message translates to:
+  /// **'Order'**
+  String get loopOrder;
+
+  /// No description provided for @loopShuffle.
+  ///
+  /// In en, this message translates to:
+  /// **'Shuffle'**
+  String get loopShuffle;
+
+  /// No description provided for @loopSingle.
+  ///
+  /// In en, this message translates to:
+  /// **'Loop One'**
+  String get loopSingle;
+
+  /// No description provided for @favorites.
+  ///
+  /// In en, this message translates to:
+  /// **'Playlist Favorites'**
+  String get favorites;
+
+  /// No description provided for @addFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to Favorites'**
+  String get addFavorite;
+
+  /// No description provided for @removeFavorite.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove Favorite'**
+  String get removeFavorite;
+
+  /// No description provided for @noFavorites.
+  ///
+  /// In en, this message translates to:
+  /// **'No favorites yet'**
+  String get noFavorites;
+
+  /// No description provided for @retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry'**
+  String get retry;
+
+  /// No description provided for @loadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load'**
+  String get loadFailed;
+
+  /// No description provided for @unknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown'**
+  String get unknown;
+
+  /// No description provided for @unknownArtist.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown Artist'**
+  String get unknownArtist;
+
+  /// No description provided for @searchEmptyHint.
+  ///
+  /// In en, this message translates to:
+  /// **'Search songs, albums or artists'**
+  String get searchEmptyHint;
+
+  /// No description provided for @share.
+  ///
+  /// In en, this message translates to:
+  /// **'Share'**
+  String get share;
+
+  /// No description provided for @shareTextSong.
+  ///
+  /// In en, this message translates to:
+  /// **'Recommended a gospel song: {song}'**
+  String shareTextSong(String song);
+
+  /// No description provided for @play.
+  ///
+  /// In en, this message translates to:
+  /// **'Play'**
+  String get play;
+
+  /// No description provided for @pause.
+  ///
+  /// In en, this message translates to:
+  /// **'Pause'**
+  String get pause;
+
+  /// No description provided for @emptyPlaylist.
+  ///
+  /// In en, this message translates to:
+  /// **'This playlist is empty'**
+  String get emptyPlaylist;
+
+  /// No description provided for @cancel.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel'**
+  String get cancel;
+
+  /// No description provided for @confirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm'**
+  String get confirm;
+
+  /// No description provided for @clearHistoryConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Clear all search history?'**
+  String get clearHistoryConfirm;
+
+  /// No description provided for @deleted.
+  ///
+  /// In en, this message translates to:
+  /// **'Deleted'**
+  String get deleted;
+
+  /// No description provided for @theme.
+  ///
+  /// In en, this message translates to:
+  /// **'Theme'**
+  String get theme;
+
+  /// No description provided for @themeSystem.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get themeSystem;
+
+  /// No description provided for @themeLight.
+  ///
+  /// In en, this message translates to:
+  /// **'Light'**
+  String get themeLight;
+
+  /// No description provided for @themeDark.
+  ///
+  /// In en, this message translates to:
+  /// **'Dark'**
+  String get themeDark;
+
+  /// No description provided for @errorTimeout.
+  ///
+  /// In en, this message translates to:
+  /// **'Request timed out, check network and retry'**
+  String get errorTimeout;
+
+  /// No description provided for @errorRateLimited.
+  ///
+  /// In en, this message translates to:
+  /// **'Too many requests, try again later'**
+  String get errorRateLimited;
+
+  /// No description provided for @errorForbidden.
+  ///
+  /// In en, this message translates to:
+  /// **'Access denied, try again later'**
+  String get errorForbidden;
+
+  /// No description provided for @errorServer.
+  ///
+  /// In en, this message translates to:
+  /// **'Server error, try again later'**
+  String get errorServer;
+
+  /// No description provided for @errorNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Network failed, try again later'**
+  String get errorNetwork;
+
+  /// No description provided for @errorCache.
+  ///
+  /// In en, this message translates to:
+  /// **'Cache failed'**
+  String get errorCache;
+
+  /// No description provided for @downloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Download failed'**
+  String get downloadFailed;
+
+  /// No description provided for @removeFromQueue.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove from queue'**
+  String get removeFromQueue;
+
+  /// No description provided for @songCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} songs'**
+  String songCount(int count);
+
+  /// No description provided for @errorNotFound.
+  ///
+  /// In en, this message translates to:
+  /// **'{resource} not found'**
+  String errorNotFound(String resource);
 }
 
-class AppLocalizationsDelegate extends LocalizationsDelegate<AppLocalizations> {
-  const AppLocalizationsDelegate();
+class _AppLocalizationsDelegate
+    extends LocalizationsDelegate<AppLocalizations> {
+  const _AppLocalizationsDelegate();
 
   @override
-  bool isSupported(Locale locale) => ['en', 'zh'].contains(locale.languageCode);
+  Future<AppLocalizations> load(Locale locale) {
+    return SynchronousFuture<AppLocalizations>(lookupAppLocalizations(locale));
+  }
 
   @override
-  Future<AppLocalizations> load(Locale locale) =>
-      SynchronousFuture<AppLocalizations>(AppLocalizations(locale));
+  bool isSupported(Locale locale) =>
+      <String>['en', 'zh'].contains(locale.languageCode);
 
   @override
-  bool shouldReload(AppLocalizationsDelegate old) => false;
+  bool shouldReload(_AppLocalizationsDelegate old) => false;
+}
+
+AppLocalizations lookupAppLocalizations(Locale locale) {
+  // Lookup logic when only language code is specified.
+  switch (locale.languageCode) {
+    case 'en':
+      return AppLocalizationsEn();
+    case 'zh':
+      return AppLocalizationsZh();
+  }
+
+  throw FlutterError(
+    'AppLocalizations.delegate failed to load unsupported locale "$locale". This is likely '
+    'an issue with the localizations generation tool. Please file an issue '
+    'on GitHub with a reproducible sample app and the gen-l10n configuration '
+    'that was used.',
+  );
 }

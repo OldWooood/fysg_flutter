@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../models/search_suggestion.dart';
+
 /// 搜索建议共用列表（之前 search_page / search_results_page 各写一套）。
 class SearchSuggestionsList extends StatelessWidget {
-  final List<Map<String, dynamic>> suggestions;
+  final List<SearchSuggestion> suggestions;
   final ValueChanged<String> onSelect;
   final bool highlight;
   final String query;
@@ -15,29 +17,29 @@ class SearchSuggestionsList extends StatelessWidget {
     this.query = '',
   });
 
-  static String artistOf(Map<String, dynamic> suggestion) {
-    final artist = suggestion['artist'];
-    if (artist is Map) return '${(artist)['name'] ?? ''}';
-    return '${suggestion['artist'] ?? suggestion['author'] ?? ''}';
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListView.builder(
       itemCount: suggestions.length,
       itemBuilder: (context, index) {
         final suggestion = suggestions[index];
-        final name = '${suggestion['name'] ?? ''}';
-        final artist = artistOf(suggestion);
         return ListTile(
           leading: Icon(Icons.search, color: Theme.of(context).hintColor),
           title: highlight
-              ? highlightQuery(name, query, context)
-              : Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: artist.isEmpty
+              ? highlightQuery(suggestion.name, query, context)
+              : Text(
+                  suggestion.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+          subtitle: suggestion.artist == null
               ? null
-              : Text(artist, maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: () => onSelect(name),
+              : Text(
+                  suggestion.artist!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+          onTap: () => onSelect(suggestion.name),
         );
       },
     );

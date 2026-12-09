@@ -11,18 +11,36 @@ final favoritePlaylistServiceProvider = Provider(
   (ref) => FavoritePlaylistService(ref.watch(sharedPreferencesProvider)),
 );
 
-final favoritePlaylistsProvider = FutureProvider.autoDispose<List<Playlist>>((
-  ref,
-) async {
-  return ref.read(favoritePlaylistServiceProvider).getFavorites();
-});
+/// 收藏列表（内存态）：与最近播放同一模式，toggle 后直接更新 state，
+/// 不再 FutureProvider + invalidate + 全量重新 decode。
+final favoritePlaylistsProvider =
+    NotifierProvider<FavoritePlaylistsNotifier, List<Playlist>>(
+      FavoritePlaylistsNotifier.new,
+    );
+
+class FavoritePlaylistsNotifier extends Notifier<List<Playlist>> {
+  @override
+  List<Playlist> build() {
+    return List<Playlist>.unmodifiable(
+      ref.watch(favoritePlaylistServiceProvider).snapshot(),
+    );
+  }
+
+  Future<void> toggleFavorite(Playlist playlist) async {
+    final service = ref.read(favoritePlaylistServiceProvider);
+    await service.toggleFavorite(playlist);
+    state = List<Playlist>.unmodifiable(service.snapshot());
+  }
+}
 
 class FavoritePlaylistService {
   final SharedPreferences _prefs;
 
   FavoritePlaylistService(this._prefs);
 
-  Future<List<Playlist>> getFavorites() async {
+  List<Playlist>? _cache;
+
+  List<Playlist> _loadFromDisk() {
     final raw = _prefs.getStringList(AppConstants.spFavoritePlaylists) ?? [];
     final result = <Playlist>[];
     for (final item in raw) {
@@ -36,32 +54,26 @@ class FavoritePlaylistService {
     return result;
   }
 
+  /// 同步快照：首次访问逐条容错 decode，之后走内存缓存。
+  List<Playlist> snapshot() => _cache ??= _loadFromDisk();
+
+  Future<List<Playlist>> getFavorites() async =>
+      List<Playlist>.from(snapshot());
+
   Future<void> toggleFavorite(Playlist playlist) async {
-    final raw = _prefs.getStringList(AppConstants.spFavoritePlaylists) ?? [];
-    final key = '${playlist.type}:${playlist.id}';
-    final existing = <String, String>{};
-
-    for (final item in raw) {
-      try {
-        final map = json.decode(item) as Map<String, dynamic>;
-        final id = map['id'];
-        final type = map['type'];
-        if (id == null || type == null) continue;
-        existing['$type:$id'] = item;
-      } catch (_) {
-        // skip bad entries
-      }
-    }
-
-    if (existing.containsKey(key)) {
-      existing.remove(key);
+    final current = List<Playlist>.from(snapshot());
+    final index = current.indexWhere(
+      (p) => p.id == playlist.id && p.type == playlist.type,
+    );
+    if (index >= 0) {
+      current.removeAt(index);
     } else {
-      existing[key] = json.encode(playlist.toJson());
+      current.add(playlist);
     }
-
+    _cache = current;
     await _prefs.setStringList(
       AppConstants.spFavoritePlaylists,
-      existing.values.toList(),
+      current.map((p) => json.encode(p.toJson())).toList(),
     );
   }
 }

@@ -1,0 +1,80 @@
+{
+  "@@locale": "en",
+  "home": "Home",
+  "browse": "Browse",
+  "search": "Search",
+  "mine": "Mine",
+  "appTitle": "Gospel Songs",
+  "recommended": "Recommended",
+  "recentlyPlayed": "Recently Played",
+  "seeAll": "See All",
+  "history": "History",
+  "downloaded": "Downloaded",
+  "playAll": "Play All",
+  "noHistory": "No history yet",
+  "noDownloads": "No downloads yet",
+  "noLyrics": "No Lyrics Available",
+  "searchHint": "Search songs",
+  "albums": "Albums",
+  "playlists": "Playlists",
+  "songTab": "Song",
+  "lyricsTab": "Lyrics",
+  "searchAction": "Search",
+  "noResults": "No results found",
+  "searchHistory": "Search History",
+  "clearHistory": "Clear History",
+  "downloadStarted": "Download started",
+  "alreadyDownloaded": "Already downloaded",
+  "download": "Download",
+  "playlist": "Playlist",
+  "loopOrder": "Order",
+  "loopShuffle": "Shuffle",
+  "loopSingle": "Loop One",
+  "favorites": "Playlist Favorites",
+  "addFavorite": "Add to Favorites",
+  "removeFavorite": "Remove Favorite",
+  "noFavorites": "No favorites yet",
+  "retry": "Retry",
+  "loadFailed": "Failed to load",
+  "unknown": "Unknown",
+  "unknownArtist": "Unknown Artist",
+  "searchEmptyHint": "Search songs, albums or artists",
+  "share": "Share",
+  "shareTextSong": "Recommended a gospel song: {song}",
+  "@shareTextSong": {
+    "placeholders": {
+      "song": { "type": "String" }
+    }
+  },
+  "play": "Play",
+  "pause": "Pause",
+  "emptyPlaylist": "This playlist is empty",
+  "cancel": "Cancel",
+  "confirm": "Confirm",
+  "clearHistoryConfirm": "Clear all search history?",
+  "deleted": "Deleted",
+  "theme": "Theme",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "errorTimeout": "Request timed out, check network and retry",
+  "errorRateLimited": "Too many requests, try again later",
+  "errorForbidden": "Access denied, try again later",
+  "errorServer": "Server error, try again later",
+  "errorNetwork": "Network failed, try again later",
+  "errorCache": "Cache failed",
+  "downloadFailed": "Download failed",
+  "removeFromQueue": "Remove from queue",
+  "songCount": "{count} songs",
+  "@songCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
+  "errorNotFound": "{resource} not found",
+  "@errorNotFound": {
+    "placeholders": {
+      "resource": { "type": "String" }
+    }
+  }
+}

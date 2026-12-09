@@ -42,6 +42,13 @@ class SongCover extends StatelessWidget {
       return _placeholder(context);
     }
 
+    // 未显式给解码尺寸时按显示宽高 × DPR 推导，避免 48dp 小图按原图全分辨率解码
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final effectiveMemCacheWidth =
+        memCacheWidth ?? (width == null ? null : (width! * dpr).round());
+    final effectiveMemCacheHeight =
+        memCacheHeight ?? (height == null ? null : (height! * dpr).round());
+
     return CachedNetworkImage(
       imageUrl: url,
       httpHeaders: ImageCacheService.headers,
@@ -49,8 +56,8 @@ class SongCover extends StatelessWidget {
       width: width,
       height: height,
       fit: fit,
-      memCacheWidth: memCacheWidth,
-      memCacheHeight: memCacheHeight,
+      memCacheWidth: effectiveMemCacheWidth,
+      memCacheHeight: effectiveMemCacheHeight,
       fadeInDuration: const Duration(milliseconds: 200),
       fadeOutDuration: const Duration(milliseconds: 100),
       placeholder: (context, _) => _placeholder(context),

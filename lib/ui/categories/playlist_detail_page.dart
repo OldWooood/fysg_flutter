@@ -46,16 +46,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       },
     );
     _songs.refresh();
-    _scrollController.addListener(_onScroll);
-  }
-
-  void _onScroll() {
-    if (!_scrollController.hasClients) return;
-    if (_scrollController.position.extentAfter >
-        AppConstants.loadMoreTriggerExtent) {
-      return;
-    }
-    _songs.loadMore();
+    attachLoadMoreTrigger(_scrollController, _songs);
   }
 
   @override
@@ -67,7 +58,10 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final favoriteAsync = ref.watch(favoritePlaylistsProvider);
+    final favorites = ref.watch(favoritePlaylistsProvider);
+    final isFavorite = favorites.any(
+      (p) => p.id == widget.playlist.id && p.type == widget.playlist.type,
+    );
     return Scaffold(
       body: SafeArea(
         child: Column(
@@ -124,40 +118,26 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
                                   ),
                           ),
                           actions: [
-                            favoriteAsync.when(
-                              data: (favorites) {
-                                final isFavorite = favorites.any(
-                                  (p) =>
-                                      p.id == widget.playlist.id &&
-                                      p.type == widget.playlist.type,
-                                );
-                                return TextButton.icon(
-                                  onPressed: () async {
-                                    await ref
-                                        .read(favoritePlaylistServiceProvider)
-                                        .toggleFavorite(widget.playlist);
-                                    ref.invalidate(favoritePlaylistsProvider);
-                                  },
-                                  icon: Icon(
-                                    isFavorite
-                                        ? Icons.favorite
-                                        : Icons.favorite_border,
-                                    color: Colors.white,
-                                  ),
-                                  label: Text(
-                                    isFavorite
-                                        ? AppLocalizations.of(
-                                            context,
-                                          ).removeFavorite
-                                        : AppLocalizations.of(
-                                            context,
-                                          ).addFavorite,
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                );
+                            TextButton.icon(
+                              onPressed: () async {
+                                await ref
+                                    .read(favoritePlaylistsProvider.notifier)
+                                    .toggleFavorite(widget.playlist);
                               },
-                              loading: () => const SizedBox.shrink(),
-                              error: (_, _) => const SizedBox.shrink(),
+                              icon: Icon(
+                                isFavorite
+                                    ? Icons.favorite
+                                    : Icons.favorite_border,
+                                color: Colors.white,
+                              ),
+                              label: Text(
+                                isFavorite
+                                    ? AppLocalizations.of(
+                                        context,
+                                      ).removeFavorite
+                                    : AppLocalizations.of(context).addFavorite,
+                                style: const TextStyle(color: Colors.white),
+                              ),
                             ),
                           ],
                         ),

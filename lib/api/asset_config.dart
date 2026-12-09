@@ -16,12 +16,14 @@ class AssetConfig {
   static String imageBase = AppConstants.assetBaseUrl;
   static String audioBase = '${AppConstants.assetBaseUrl}/song_high';
 
+  static final _trailingSlashes = RegExp(r'/+$');
+
   static String _stripQuotes(String raw) {
     var s = raw.trim();
     if (s.length >= 2 && s.startsWith("'") && s.endsWith("'")) {
       s = s.substring(1, s.length - 1);
     }
-    return s.trim().replaceAll(RegExp(r'/+$'), '');
+    return s.trim().replaceAll(_trailingSlashes, '');
   }
 
   /// 从 config 接口的 settings 列表提取域名（兼容 name/value 带单引号）。
