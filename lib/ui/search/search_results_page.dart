@@ -45,7 +45,8 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
     )..attach(_searchController);
     _results = _createResultsController();
     _results.refresh();
-    attachLoadMoreTrigger(_scrollController, _results);
+    // 每次滚动都读取最新 _results：_newSearch 会替换实例
+    attachLoadMoreTrigger(_scrollController, () => _results.loadMore());
   }
 
   PagedListController<Song> _createResultsController() {

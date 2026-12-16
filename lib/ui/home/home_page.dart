@@ -37,7 +37,7 @@ class _HomePageState extends ConsumerState<HomePage> {
       },
     );
     _recommended.refresh();
-    attachLoadMoreTrigger(_scrollController, _recommended);
+    attachLoadMoreTrigger(_scrollController, _recommended.loadMore);
   }
 
   @override

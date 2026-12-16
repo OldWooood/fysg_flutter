@@ -216,7 +216,12 @@ class DownloadService {
     if (song.url == null) return;
 
     final finalFile = await getPrefetchFile(song.id);
-    if (await finalFile.exists()) return;
+    if (await finalFile.exists()) {
+      // 文件已存在但索引可能缺失（此前崩溃/索引写入失败）：索引为准确认，
+      // 这里幂等补登记，否则后续 isPrefetched 永远返回 false。
+      await _addPrefetchIndex(song.id);
+      return;
+    }
     if (!await finalFile.parent.exists()) {
       await finalFile.parent.create(recursive: true);
     }
@@ -530,6 +535,8 @@ class DownloadService {
       _downloadedIds.add(songId);
     } else {
       _manifestIndex().remove(songId);
+      _manifestHadDirtyEntries = false;
+      await _writeManifest();
     }
     return exists;
   }

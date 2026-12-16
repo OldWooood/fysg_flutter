@@ -150,6 +150,22 @@ void main() {
     service.dispose();
   });
 
+  test('prefetch 文件已存在但缺索引时幂等补登记（崩溃恢复）', () async {
+    final adapter = _BytesAdapter(Uint8List.fromList(List.filled(16, 9)));
+    final service = buildService(adapter);
+
+    final file = await service.getPrefetchFile(5);
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(List.filled(16, 9));
+
+    await service.prefetchSong(_song(5));
+
+    expect(adapter.calls, 0);
+    expect(await service.isPrefetched(5), isTrue);
+    expect(await service.listPrefetchedSongIds(), contains(5));
+    service.dispose();
+  });
+
   test('prefetch 超限时按最旧优先淘汰并同步索引', () async {
     final adapter = _BytesAdapter(Uint8List.fromList(List.filled(32, 5)));
 
@@ -204,6 +220,8 @@ void main() {
     ]);
     final service2 = buildService(adapter);
     expect(await service2.isDownloaded(10), isFalse);
+    // 失效条目同步回写，不留在磁盘 manifest 里
+    expect(prefs.getStringList(AppConstants.spDownloadedSongs), isEmpty);
     expect(await service2.isPrefetched(10), isFalse);
     service.dispose();
     service2.dispose();

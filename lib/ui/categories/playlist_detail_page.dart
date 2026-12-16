@@ -46,7 +46,7 @@ class _PlaylistDetailPageState extends ConsumerState<PlaylistDetailPage> {
       },
     );
     _songs.refresh();
-    attachLoadMoreTrigger(_scrollController, _songs);
+    attachLoadMoreTrigger(_scrollController, _songs.loadMore);
   }
 
   @override

@@ -94,7 +94,7 @@ class _CategoryGridState extends ConsumerState<_CategoryGrid> {
       },
     );
     _controller.refresh();
-    attachLoadMoreTrigger(_scrollController, _controller);
+    attachLoadMoreTrigger(_scrollController, _controller.loadMore);
   }
 
   @override

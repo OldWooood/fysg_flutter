@@ -12,9 +12,12 @@ typedef PageFetcher<T> =
 /// 给滚动控制器挂触底加载：首页推荐/搜索结果/分类/歌单详情四页共用
 /// （之前各写一份 _onScroll）。越过阈值立即加载，已有 isLoadingMore/hasMore
 /// 保护，避免滚动停下后才触发的迟钝感。
-void attachLoadMoreTrigger<T>(
+///
+/// 用回调而非直接捕获控制器实例：调用方（如搜索结果页）可能在运行中替换
+/// `PagedListController`，回调每次读取最新实例，避免绑定到已 dispose 的旧实例。
+void attachLoadMoreTrigger(
   ScrollController scrollController,
-  PagedListController<T> paged,
+  VoidCallback onLoadMore,
 ) {
   scrollController.addListener(() {
     if (!scrollController.hasClients) return;
@@ -22,7 +25,7 @@ void attachLoadMoreTrigger<T>(
         AppConstants.loadMoreTriggerExtent) {
       return;
     }
-    paged.loadMore();
+    onLoadMore();
   });
 }
 

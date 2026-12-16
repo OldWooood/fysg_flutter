@@ -51,6 +51,7 @@ class SearchSuggestController extends ChangeNotifier {
       _debounce?.cancel();
       _token++;
       _cancel?.cancel('suppressed');
+      _cancel = null;
       _clear();
       return;
     }
@@ -75,6 +76,10 @@ class SearchSuggestController extends ChangeNotifier {
       } catch (_) {
         if (!_disposed && token == _token) _setLoading(false);
         return;
+      } finally {
+        // 请求已结束（成功/失败/被取消）：清空引用，避免后续对已完成 token
+        // 以不同 reason 重复 cancel 触发 Dio 警告；若已有新请求则不覆盖。
+        if (identical(_cancel, cancelToken)) _cancel = null;
       }
       if (_disposed || token != _token) return;
 
@@ -111,6 +116,7 @@ class SearchSuggestController extends ChangeNotifier {
     _disposed = true;
     _debounce?.cancel();
     _cancel?.cancel('dispose');
+    _cancel = null;
     _controller?.removeListener(_onChanged);
     super.dispose();
   }
