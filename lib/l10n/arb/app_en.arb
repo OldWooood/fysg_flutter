@@ -71,6 +71,12 @@
       "count": { "type": "int" }
     }
   },
+  "playCount": "{count} plays",
+  "@playCount": {
+    "placeholders": {
+      "count": { "type": "int" }
+    }
+  },
   "errorNotFound": "{resource} not found",
   "@errorNotFound": {
     "placeholders": {

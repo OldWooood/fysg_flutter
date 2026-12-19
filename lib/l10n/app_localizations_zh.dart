@@ -196,6 +196,11 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String playCount(int count) {
+    return '$count 次播放';
+  }
+
+  @override
   String errorNotFound(String resource) {
     return '$resource不存在';
   }

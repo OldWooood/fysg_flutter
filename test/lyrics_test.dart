@@ -47,6 +47,23 @@ void main() {
         const Duration(seconds: 1, milliseconds: 500),
       );
     });
+
+    test('supports single-digit minutes and omitted fractions', () {
+      final lyrics = parseLyrics('[1:02.5]a\n[00:03]b');
+      expect(lyrics[0].offset, const Duration(seconds: 3));
+      expect(
+        lyrics[1].offset,
+        const Duration(minutes: 1, seconds: 2, milliseconds: 500),
+      );
+    });
+
+    test('falls back to plain text lines when no timestamps exist', () {
+      final lyrics = parseLyrics('第一行\n\n第二行\n[ti:ignored]');
+      expect(lyrics.map((l) => l.text).toList(), ['第一行', '第二行']);
+      expect(isSyncedLyrics(lyrics), isFalse);
+      expect(lyrics.every((l) => !l.timed), isTrue);
+      expect(findCurrentLyricIndex(lyrics, const Duration(seconds: 5)), -1);
+    });
   });
 
   group('parseLyricsCached', () {

@@ -219,7 +219,12 @@ class DownloadService {
     if (await finalFile.exists()) {
       // 文件已存在但索引可能缺失（此前崩溃/索引写入失败）：索引为准确认，
       // 这里幂等补登记，否则后续 isPrefetched 永远返回 false。
+      final alreadyIndexed = _prefetchIdSet().contains(song.id);
       await _addPrefetchIndex(song.id);
+      if (!alreadyIndexed) {
+        // 补登记的文件未计入已知总量：置空让下次 enforce 重新扫描
+        _prefetchKnownBytes = null;
+      }
       return;
     }
     if (!await finalFile.parent.exists()) {
@@ -246,10 +251,11 @@ class DownloadService {
       }
       await tempFile.rename(finalFile.path);
       await _addPrefetchIndex(song.id);
-      // 记账：已知总量时增量累加，未知则留 null 让 enforce 扫描一次
+      // 先取长度再读取 known，避免并发预取在 await 期间互相覆盖增量
+      final addedBytes = await finalFile.length();
       final known = _prefetchKnownBytes;
       if (known != null) {
-        _prefetchKnownBytes = known + await finalFile.length();
+        _prefetchKnownBytes = known + addedBytes;
       }
       await enforcePrefetchLimit();
     } catch (_) {
@@ -357,7 +363,10 @@ class DownloadService {
     void Function(int, int)? onProgress,
     CancelToken? cancelToken,
   }) async {
-    if (song.url == null) return;
+    final url = song.url;
+    if (url == null || url.isEmpty) {
+      throw Exception('Missing audio url for song ${song.id}');
+    }
 
     // 信号量限流：超过上限排队等待，不再忙等轮询
     final token = cancelToken ?? CancelToken();
@@ -374,7 +383,7 @@ class DownloadService {
         } catch (_) {}
       }
       await _downloadToFile(
-        song.url!,
+        url,
         partFile.path,
         onProgress: onProgress,
         cancelToken: token,

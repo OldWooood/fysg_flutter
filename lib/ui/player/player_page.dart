@@ -20,7 +20,7 @@ import 'playlist_bottom_sheet.dart';
 /// 歌词解析缓存：按 songId 缓存，避免之前以整段 LRC 字符串做 family key
 ///（大 key 复制 + 内存翻倍），也避免 provider 重建时重复正则解析；
 /// 解析结果随详情合并（歌词内容变化）自动刷新。
-final _lyricsCacheProvider = Provider.family<List<LyricLine>, int>((
+final _lyricsCacheProvider = Provider.autoDispose.family<List<LyricLine>, int>((
   ref,
   songId,
 ) {
@@ -107,6 +107,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage>
       playerProvider.select((s) => s.isPlaying),
       (_, isPlaying) => _syncWakelock(isPlaying),
     );
+    // 播放页内切歌（手动/自动）时补齐新歌详情（歌词等）
+    ref.listen<Song?>(playerProvider.select((s) => s.currentSong), (
+      previous,
+      next,
+    ) {
+      if (next != null && next.id != previous?.id) {
+        ref.read(playerProvider.notifier).ensureSongDetailsLoaded(next.id);
+      }
+    });
 
     if (song == null) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
@@ -372,6 +381,8 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
         state == AppLifecycleState.detached) {
       _scrollTimer?.cancel();
       _scrollTimer = null;
+      // 复位用户接管标记，避免暂停期间取消定时器后自动跟随永久失效
+      _userScrolling = false;
     }
   }
 
@@ -443,9 +454,10 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
     // 只订阅「当前歌词行索引」：之前订阅秒级 position，每秒重建整个列表，
     // 且行时间戳带小数秒时高亮最多迟 1s。索引不变（同一行内）不重建，
     // 跨行（通常 3~5s 一次）才重建并触发滚动到行首。
+    final synced = isSyncedLyrics(widget.lyrics);
     final currentIndex = ref.watch(
       playerProvider.select(
-        (s) => findCurrentLyricIndex(widget.lyrics, s.position),
+        (s) => synced ? findCurrentLyricIndex(widget.lyrics, s.position) : -1,
       ),
     );
     // 跟随系统字体缩放：之前固定 24/18，大字体用户看不清
@@ -462,7 +474,7 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
       );
     }
 
-    if (currentIndex != -1 && widget.active) {
+    if (synced && currentIndex != -1 && widget.active) {
       _scheduleScrollToCurrentLine(currentIndex);
     }
 
@@ -502,25 +514,29 @@ class _LyricsViewState extends ConsumerState<_LyricsView>
             ),
             itemBuilder: (context, index) {
               final line = widget.lyrics[index];
-              final isCurrent = index == currentIndex;
+              final isCurrent = synced && index == currentIndex;
               return InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () {
-                  _scrollTimer?.cancel();
-                  _userScrolling = false;
-                  ref.read(playerProvider.notifier).seek(line.offset);
-                  _scrollToCurrentLine(index);
-                },
+                onTap: synced
+                    ? () {
+                        _scrollTimer?.cancel();
+                        _userScrolling = false;
+                        ref.read(playerProvider.notifier).seek(line.offset);
+                        _scrollToCurrentLine(index);
+                      }
+                    : null,
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Center(
                     child: Semantics(
-                      button: true,
+                      button: synced,
                       selected: isCurrent,
                       child: Text(
                         line.text,
                         style: TextStyle(
-                          color: isCurrent ? onSurface : onSurfaceDim,
+                          color: synced
+                              ? (isCurrent ? onSurface : onSurfaceDim)
+                              : onSurface,
                           fontSize: (isCurrent ? 24 : 18) * textScaleFactor,
                           fontWeight: isCurrent
                               ? FontWeight.bold

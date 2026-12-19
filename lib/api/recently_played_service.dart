@@ -84,7 +84,9 @@ class RecentlyPlayedService {
   /// 编码必须推迟到 Timer 触发时：之前先把 500 首全量 encode 完才等防抖，
   /// 等于防抖只省了写盘、没省主线程编码开销。
   void schedulePersist(List<Song> songs) {
-    _pendingSongs = List<Song>.unmodifiable(songs);
+    // 同步维护内存快照：避免 provider 重建/刷新时 snapshot() 读到启动时的旧缓存。
+    _memoryCache = List<Song>.unmodifiable(songs);
+    _pendingSongs = _memoryCache;
 
     _persistTimer?.cancel();
     _persistTimer = Timer(_persistDebounce, () async {

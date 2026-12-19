@@ -137,6 +137,19 @@ void main() {
     service.dispose();
   });
 
+  test('缺少 url 时 downloadSong 抛错且不标记已下载', () async {
+    final adapter = _BytesAdapter(Uint8List.fromList([1]));
+    final service = buildService(adapter);
+
+    await expectLater(
+      service.downloadSong(const Song(id: 8, name: 'no-url')),
+      throwsA(isA<Exception>()),
+    );
+    expect(adapter.calls, 0);
+    expect(await service.isDownloaded(8), isFalse);
+    service.dispose();
+  });
+
   test('prefetch 已存在时跳过重复下载', () async {
     final adapter = _BytesAdapter(Uint8List.fromList(List.filled(16, 9)));
     final service = buildService(adapter);

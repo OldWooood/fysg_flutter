@@ -61,5 +61,6 @@
   "downloadFailed": "下载失败",
   "removeFromQueue": "从列表中移除",
   "songCount": "{count} 首",
+  "playCount": "{count} 次播放",
   "errorNotFound": "{resource}不存在"
 }

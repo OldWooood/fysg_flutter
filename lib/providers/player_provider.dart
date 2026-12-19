@@ -135,6 +135,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
   late final DownloadService _downloadService;
   int _queueBuildToken = 0;
   bool _suppressIndexSync = false;
+  bool _expansionInFlight = false;
   ProcessingState _processingState = ProcessingState.idle;
   final Map<int, int> _songLoadRetryCount = {};
   bool _queueStateRestored = false;
@@ -146,6 +147,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
   ProcessingState? _lastSyncProcessing;
   DateTime _lastPositionStateUpdate = DateTime.fromMillisecondsSinceEpoch(0);
   int _consecutiveAutoSkips = 0;
+  bool _failureHandling = false;
   late final QueuePersistence _persistence;
   late final QueueExpander _expander;
   late final PrefetchManager _prefetch;
@@ -262,6 +264,13 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       _audioPlayer.playerStateStream.listen(
         (playerState) {
           _processingState = playerState.processingState;
+          // 成功加载并播放后重置连续失败/重试状态
+          if (playerState.playing &&
+              playerState.processingState == ProcessingState.ready) {
+            _consecutiveAutoSkips = 0;
+            final current = state.currentSong;
+            if (current != null) _songLoadRetryCount[current.id] = 0;
+          }
           _syncBackgroundPlayback();
           if (!_mounted || state.isPlaying == playerState.playing) return;
           state = state.copyWith(isPlaying: playerState.playing);
@@ -284,7 +293,6 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
           if (_suppressIndexSync) return;
           if (index != null && index < state.queue.length && _mounted) {
             _songLoadRetryCount[state.queue[index].id] = 0;
-            _consecutiveAutoSkips = 0;
             _prefetch.resetForNewSong();
             final song = state.queue[index];
             if (state.currentIndex != index) {
@@ -357,12 +365,52 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       ),
     );
 
-    // 注：之前这里有个空 playbackEventStream 监听只为 debug，
-    // just_audio 的 LoopMode 已处理 completed 自动下一首，无需手动监听；
-    // 真正的播放错误走 playerStateStream/各 onError + _handleSongLoadFailure。
-    // 如需排查卡顿，可临时加回带 AppLog.d 的监听，不要提交空监听。
+    _subscriptions.add(
+      _audioPlayer.errorStream.listen(
+        (error) {
+          if (!_mounted || _suppressIndexSync) return;
+          AppLog.d(
+            'Playback error (${error.code}, index=${error.index}): ${error.message}',
+          );
+          unawaited(_handleSongLoadFailure('player_error_${error.code}'));
+        },
+        onError: (Object e, StackTrace st) {
+          AppLog.d('ErrorStream error: $e');
+        },
+      ),
+    );
+
+    // 注：LoopMode 已处理 completed 自动下一首，无需手动监听 playbackEventStream；
+    // 播放错误统一由 errorStream + 各播放 Future 的错误处理接入 _handleSongLoadFailure。
 
     await _restoreQueueState();
+  }
+
+  /// 统一处理播放器异步操作失败：捕获 Future 错误并转交加载失败处理器，
+  /// 避免 play/seek 失败成为未捕获的异步异常或让播放静默卡住。
+  Future<void> _runPlayerAction(
+    Future<void> Function() action,
+    String reason, {
+    bool handleLoadFailure = true,
+  }) async {
+    try {
+      await action();
+    } catch (e, st) {
+      AppLog.d('$reason failed: $e\n$st');
+      if (handleLoadFailure && _mounted) {
+        await _handleSongLoadFailure(reason);
+      }
+    }
+  }
+
+  void _startPlayback() {
+    unawaited(_runPlayerAction(() => _audioPlayer.play(), 'play'));
+  }
+
+  void _resetFailureStateForManualAction() {
+    _consecutiveAutoSkips = 0;
+    final song = state.currentSong;
+    if (song != null) _songLoadRetryCount[song.id] = 0;
   }
 
   Future<void> playSong(
@@ -370,6 +418,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     bool keepQueue = false,
     int retryCount = 0,
   }) async {
+    _resetFailureStateForManualAction();
     try {
       // If we are playing from a queue and this song is in the queue, just seek to it
       if (keepQueue && state.queue.isNotEmpty) {
@@ -377,7 +426,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
         if (index != -1) {
           if (_audioPlayer.sequence.length == state.queue.length) {
             await _audioPlayer.seek(Duration.zero, index: index);
-            _audioPlayer.play();
+            _startPlayback();
           } else {
             await logQueue(List<Song>.from(state.queue), index);
           }
@@ -393,11 +442,12 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
         await Future<void>.delayed(const Duration(seconds: 1));
         return playSong(song, keepQueue: keepQueue, retryCount: retryCount + 1);
       }
-      _handleSongLoadFailure('play_song_failed');
+      await _handleSongLoadFailure('play_song_failed');
     }
   }
 
   Future<void> _handleSongLoadFailure(String reason) async {
+    if (!_mounted || _failureHandling) return;
     final currentSong = state.currentSong;
     if (currentSong == null) return;
     // 单曲队列下无下一首可跳，避免 next(auto:true) 死循环跳歌
@@ -409,37 +459,44 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       return;
     }
 
-    final retries = (_songLoadRetryCount[currentSong.id] ?? 0) + 1;
-    _songLoadRetryCount[currentSong.id] = retries;
+    _failureHandling = true;
+    try {
+      final retries = (_songLoadRetryCount[currentSong.id] ?? 0) + 1;
+      _songLoadRetryCount[currentSong.id] = retries;
 
-    if (retries <= AppConstants.maxSongLoadRetries) {
-      AppLog.d(
-        'Retry loading song ${currentSong.id} ($retries/${AppConstants.maxSongLoadRetries}), reason: $reason',
-      );
-      try {
-        await _audioPlayer.seek(Duration.zero);
-        await _audioPlayer.play();
-        _consecutiveAutoSkips = 0;
-        return;
-      } catch (e) {
-        AppLog.d('Retry failed for song ${currentSong.id}: $e');
+      if (retries <= AppConstants.maxSongLoadRetries) {
+        AppLog.d(
+          'Retry loading song ${currentSong.id} ($retries/${AppConstants.maxSongLoadRetries}), reason: $reason',
+        );
+        try {
+          await _audioPlayer.seek(Duration.zero);
+          _startPlayback();
+          return;
+        } catch (e) {
+          AppLog.d('Retry failed for song ${currentSong.id}: $e');
+        }
       }
-    }
 
-    // 连续自动跳歌熔断：重试耗尽的坏资源连续出现时停下来，而不是无限 next()
-    _consecutiveAutoSkips++;
-    if (_consecutiveAutoSkips > AppConstants.maxConsecutiveAutoSkips) {
+      // 连续自动跳歌熔断：重试耗尽的坏资源连续出现时停下来，而不是无限 next()
+      _consecutiveAutoSkips++;
+      if (_consecutiveAutoSkips > AppConstants.maxConsecutiveAutoSkips) {
+        AppLog.d(
+          'Too many consecutive auto-skips ($_consecutiveAutoSkips), stop auto-next',
+        );
+        _songLoadRetryCount[currentSong.id] = 0;
+        try {
+          await _audioPlayer.pause();
+        } catch (_) {}
+        return;
+      }
       AppLog.d(
-        'Too many consecutive auto-skips ($_consecutiveAutoSkips), stop auto-next',
+        'Skip song ${currentSong.id} after retries exhausted, reason: $reason',
       );
       _songLoadRetryCount[currentSong.id] = 0;
-      return;
+      next(auto: true);
+    } finally {
+      _failureHandling = false;
     }
-    AppLog.d(
-      'Skip song ${currentSong.id} after retries exhausted, reason: $reason',
-    );
-    _songLoadRetryCount[currentSong.id] = 0;
-    next(auto: true);
   }
 
   void _maybePrefetchNext(Duration position) {
@@ -503,6 +560,10 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       if (await _downloadService.isDownloaded(song.id)) {
         return DownloadResult.alreadyDownloaded;
       }
+      final url = song.url;
+      if (url == null || url.isEmpty) {
+        return DownloadResult.failed;
+      }
 
       if (onProgress == null) {
         // Start download in background
@@ -540,9 +601,14 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     if (song != null) _downloadService.cancelDownload(song.id);
   }
 
-  Future<void> logQueue(List<Song> songs, int index) async {
+  Future<void> logQueue(
+    List<Song> songs,
+    int index, {
+    bool auto = false,
+  }) async {
     if (songs.isEmpty) return;
     if (index < 0 || index >= songs.length) return;
+    if (!auto) _resetFailureStateForManualAction();
 
     // 超长队列截断：以点击位置为中心保留窗口，避免 500 首全量解析 + 快照膨胀
     final window = centeredQueueWindow<Song>(
@@ -554,6 +620,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     index = window.index;
 
     final buildToken = ++_queueBuildToken;
+    _expansionInFlight = false;
     final preferred = await _expander.buildEntry(songsToPlay[index]);
     if (!_mounted || buildToken != _queueBuildToken) return;
     var firstPlayable = preferred;
@@ -581,6 +648,9 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
         (chosenOriginalIndex >= 0 && chosenOriginalIndex < displayQueue.length)
         ? chosenOriginalIndex
         : index;
+    // 立即用已解析的条目替换展示列表中的当前项（如补全后的 url/歌词），
+    // 避免展开完成前后 currentSong 缺字段（下载/分享/歌词都会受影响）。
+    displayQueue[safeDisplayIndex] = firstPlayable.song;
 
     // Show full list immediately; keep index stream from remapping to stale index 0.
     state = state.copyWith(
@@ -622,7 +692,15 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
           initialIndex: 0,
           preload: true,
         );
-        state = state.copyWith(currentSong: firstPlayable.song);
+        if (!_mounted || buildToken != _queueBuildToken) return;
+        final updatedQueue = List<Song>.from(state.queue);
+        if (safeDisplayIndex >= 0 && safeDisplayIndex < updatedQueue.length) {
+          updatedQueue[safeDisplayIndex] = firstPlayable.song;
+        }
+        state = state.copyWith(
+          queue: updatedQueue,
+          currentSong: firstPlayable.song,
+        );
       } catch (e2) {
         AppLog.d('setAudioSources(first) retry failed: $e2');
         if (buildToken == _queueBuildToken) _suppressIndexSync = false;
@@ -637,14 +715,10 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     } catch (e) {
       AppLog.d('seek after setAudioSources failed: $e');
     }
-    // play() 的 Future 不等待：失败走 playerStateStream/错误回调，
-    // 此处 catch 仅防同步抛错导致后台展开被跳过。
-    try {
-      _audioPlayer.play();
-    } catch (e) {
-      AppLog.d('play() failed: $e');
-    }
+    // 播放失败由 _startPlayback 内的 Future 错误处理捕获并走失败重试/跳歌。
+    _startPlayback();
 
+    _expansionInFlight = true;
     unawaited(
       _expandQueueInBackground(
         songs: songsToPlay,
@@ -722,6 +796,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       if (savedPositionMs > 0) {
         _pendingRestorePosition = Duration(milliseconds: savedPositionMs);
       }
+      _expansionInFlight = true;
       unawaited(
         _expandQueueInBackground(
           songs: restoreSongs,
@@ -793,11 +868,21 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
         List.generate(concurrency, (_) => worker(), growable: false),
       );
 
+      // 按当前 state.queue 对齐展开结果：展开期间用户可能删除了非当前歌曲，
+      // 或详情合并更新了当前歌曲字段，不能直接用旧快照整体覆盖。
       final playableSongs = <Song>[];
       final sources = <AudioSource>[];
-      for (final entry in entries) {
+      var snapshotPos = 0;
+      for (final song in state.queue) {
+        while (snapshotPos < songs.length && songs[snapshotPos].id != song.id) {
+          snapshotPos++;
+        }
+        if (snapshotPos >= songs.length) continue;
+        final entry = entries[snapshotPos];
+        snapshotPos++;
         if (entry == null) continue;
-        playableSongs.add(entry.song);
+        final merged = _mergeSong(entry.song, song);
+        playableSongs.add(merged);
         sources.add(entry.source);
       }
 
@@ -878,16 +963,14 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       _suppressIndexSync = false;
 
       if (shouldResume && !_audioPlayer.playing) {
-        try {
-          _audioPlayer.play();
-        } catch (e) {
-          AppLog.d('resume play() failed: $e');
-        }
+        _startPlayback();
       }
     } catch (e) {
       AppLog.d('Expand queue failed: $e');
       if (buildToken == _queueBuildToken) _suppressIndexSync = false;
       _pendingRestorePosition = Duration.zero;
+    } finally {
+      if (buildToken == _queueBuildToken) _expansionInFlight = false;
     }
   }
 
@@ -968,8 +1051,10 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     final handler = AppAudioService.handler;
     if (handler == null) return;
     handler.setNowPlaying(song, duration: state.duration);
-    // 切歌必须立即同步锁屏，否则封面/标题延迟 1s
-    _syncBackgroundPlayback(force: true);
+    if (song != null) {
+      // 切歌必须立即同步锁屏，否则封面/标题延迟 1s
+      _syncBackgroundPlayback(force: true);
+    }
   }
 
   void _syncBackgroundPlayback({bool force = false}) {
@@ -1024,10 +1109,15 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
 
   // --- 通知栏 / 锁屏 / 耳机线控指令入口 ---
   @override
-  void onPlay() => _audioPlayer.play();
+  void onPlay() {
+    _resetFailureStateForManualAction();
+    _startPlayback();
+  }
 
   @override
-  void onPause() => _audioPlayer.pause();
+  void onPause() => unawaited(
+    _runPlayerAction(_audioPlayer.pause, 'pause', handleLoadFailure: false),
+  );
 
   @override
   void onSkipToNext() => next();
@@ -1043,36 +1133,33 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
 
   void togglePlayPause() {
     if (_audioPlayer.playing) {
-      try {
-        _audioPlayer.pause();
-      } catch (e) {
-        AppLog.d('pause() failed: $e');
-      }
+      unawaited(
+        _runPlayerAction(_audioPlayer.pause, 'pause', handleLoadFailure: false),
+      );
       return;
     }
     // 冷启动恢复失败/展开中时 sequence 可能为空：此时空 play() 无反应，
     // 表现为“重启后点播放没反应”。有队列则重建当前队再播。
-    try {
-      final hasSource = _audioPlayer.sequence.isNotEmpty;
-      if (!hasSource && state.queue.isNotEmpty && state.currentIndex >= 0) {
-        final idx = state.currentIndex.clamp(0, state.queue.length - 1);
-        unawaited(logQueue(List<Song>.from(state.queue), idx));
-        return;
-      }
-      _audioPlayer.play();
-    } catch (e) {
-      AppLog.d('togglePlayPause failed: $e');
+    final hasSource = _audioPlayer.sequence.isNotEmpty;
+    if (!hasSource && state.queue.isNotEmpty && state.currentIndex >= 0) {
+      final idx = state.currentIndex.clamp(0, state.queue.length - 1);
+      unawaited(logQueue(List<Song>.from(state.queue), idx));
+      return;
     }
+    _resetFailureStateForManualAction();
+    _startPlayback();
   }
 
   void stopPlayback() {
-    _audioPlayer.stop();
+    unawaited(
+      _runPlayerAction(_audioPlayer.stop, 'stop', handleLoadFailure: false),
+    );
     state = state.copyWith(isPlaying: false);
     _persistPlaybackState(includePosition: true);
   }
 
   void seek(Duration position) {
-    _audioPlayer.seek(position);
+    unawaited(_runPlayerAction(() => _audioPlayer.seek(position), 'seek'));
   }
 
   void toggleMode() {
@@ -1085,32 +1172,41 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
   }
 
   void next({bool auto = false}) {
+    if (!auto) _resetFailureStateForManualAction();
     final currentSong = state.currentSong;
     if (currentSong != null) {
       _songLoadRetryCount[currentSong.id] = 0;
     }
     if (state.queue.length <= 1) {
       // 单曲队列下 seekToNext 无意义，直接重播当前
-      _audioPlayer.seek(Duration.zero);
-      if (auto) _audioPlayer.play();
+      unawaited(
+        _runPlayerAction(() => _audioPlayer.seek(Duration.zero), 'restart'),
+      );
+      if (auto) _startPlayback();
       return;
     }
     // 后台展开尚未完成时，_audioPlayer 里只有首曲，直接按队列索引切过去
     if (_audioPlayer.sequence.length < state.queue.length) {
       final nextIndex = cyclicNextIndex(state.currentIndex, state.queue.length);
-      unawaited(logQueue(List<Song>.from(state.queue), nextIndex));
+      unawaited(logQueue(List<Song>.from(state.queue), nextIndex, auto: auto));
       return;
     }
     if (auto && state.mode == PlaybackMode.single && state.queue.length > 1) {
       final nextIndex = cyclicNextIndex(state.currentIndex, state.queue.length);
-      _audioPlayer.seek(Duration.zero, index: nextIndex);
-      _audioPlayer.play();
+      unawaited(
+        _runPlayerAction(
+          () => _audioPlayer.seek(Duration.zero, index: nextIndex),
+          'seek_next',
+        ),
+      );
+      _startPlayback();
       return;
     }
-    _audioPlayer.seekToNext();
+    unawaited(_runPlayerAction(_audioPlayer.seekToNext, 'seek_next'));
   }
 
   void previous() {
+    _resetFailureStateForManualAction();
     if (state.queue.length > 1 &&
         _audioPlayer.sequence.length < state.queue.length) {
       final prevIndex = cyclicPreviousIndex(
@@ -1120,7 +1216,7 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
       unawaited(logQueue(List<Song>.from(state.queue), prevIndex));
       return;
     }
-    _audioPlayer.seekToPrevious();
+    unawaited(_runPlayerAction(_audioPlayer.seekToPrevious, 'seek_previous'));
   }
 
   /// 从当前播放队列中移除指定索引歌曲。
@@ -1129,6 +1225,10 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
     if (state.queue.length <= 1) {
       _queueBuildToken++;
       _suppressIndexSync = false;
+      _expansionInFlight = false;
+      _pendingRestorePosition = Duration.zero;
+      _songLoadRetryCount.clear();
+      _consecutiveAutoSkips = 0;
       try {
         await _audioPlayer.stop();
         await _audioPlayer.setAudioSources(const []);
@@ -1141,66 +1241,70 @@ class PlayerNotifier extends Notifier<FysgPlayerState>
         queue: const [],
         currentIndex: -1,
       );
+      // 清空持久化队列与播放状态，避免重启后旧队列被恢复
+      await _persistence.clearQueueCache();
+      _syncBackgroundNowPlaying(null);
       _syncBackgroundPlayback(force: true);
       return;
     }
 
     final nextQueue = List<Song>.from(state.queue)..removeAt(index);
-    final isPlayerSynced = _audioPlayer.sequence.length == state.queue.length;
+    final isPlayerSynced =
+        !_expansionInFlight &&
+        _audioPlayer.sequence.length == state.queue.length;
     final plan = queueRemovalPlan(
       queueLength: state.queue.length,
       currentIndex: state.currentIndex,
       removeIndex: index,
     );
 
+    // 队列展开尚未完成（播放器 sequence 只有首曲）：直接按剩余队列重建，
+    // 同时作废旧展开，避免展开完成时用旧快照把被删歌曲加回来。
+    if (!isPlayerSynced) {
+      await logQueue(nextQueue, plan.newCurrentIndex);
+      return;
+    }
+
     if (index < state.currentIndex) {
       final newIndex = plan.newCurrentIndex;
-      if (isPlayerSynced) {
-        _suppressIndexSync = true;
-        try {
-          await _audioPlayer.removeAudioSourceAt(index);
-        } catch (_) {}
-        _suppressIndexSync = false;
-      }
+      _suppressIndexSync = true;
+      try {
+        await _audioPlayer.removeAudioSourceAt(index);
+      } catch (_) {}
+      _suppressIndexSync = false;
       state = state.copyWith(queue: nextQueue, currentIndex: newIndex);
       _persistQueueCache();
       _persistPlaybackState();
     } else if (index > state.currentIndex) {
-      if (isPlayerSynced) {
-        _suppressIndexSync = true;
-        try {
-          await _audioPlayer.removeAudioSourceAt(index);
-        } catch (_) {}
-        _suppressIndexSync = false;
-      }
+      _suppressIndexSync = true;
+      try {
+        await _audioPlayer.removeAudioSourceAt(index);
+      } catch (_) {}
+      _suppressIndexSync = false;
       state = state.copyWith(queue: nextQueue);
       _persistQueueCache();
     } else {
       // 移除的是当前正在播放的歌曲
       final newIndex = plan.newCurrentIndex;
-      if (isPlayerSynced) {
-        _suppressIndexSync = true;
-        try {
-          await _audioPlayer.removeAudioSourceAt(index);
-          if (newIndex == 0 && index >= nextQueue.length) {
-            await _audioPlayer.seek(Duration.zero, index: 0);
-          }
-        } catch (_) {}
-        _suppressIndexSync = false;
-        final nextSong = nextQueue[newIndex];
-        state = state.copyWith(
-          queue: nextQueue,
-          currentIndex: newIndex,
-          currentSong: nextSong,
-          position: Duration.zero,
-          duration: _audioPlayer.duration ?? Duration.zero,
-        );
-        _persistQueueCache();
-        _persistPlaybackState();
-        _syncBackgroundNowPlaying(nextSong);
-      } else {
-        await logQueue(nextQueue, newIndex);
-      }
+      _suppressIndexSync = true;
+      try {
+        await _audioPlayer.removeAudioSourceAt(index);
+        if (newIndex == 0 && index >= nextQueue.length) {
+          await _audioPlayer.seek(Duration.zero, index: 0);
+        }
+      } catch (_) {}
+      _suppressIndexSync = false;
+      final nextSong = nextQueue[newIndex];
+      state = state.copyWith(
+        queue: nextQueue,
+        currentIndex: newIndex,
+        currentSong: nextSong,
+        position: Duration.zero,
+        duration: _audioPlayer.duration ?? Duration.zero,
+      );
+      _persistQueueCache();
+      _persistPlaybackState();
+      _syncBackgroundNowPlaying(nextSong);
     }
   }
 }

@@ -41,7 +41,10 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
           .read(fysgServiceProvider)
           .getSearchSuggestions(query, cancelToken: token),
       // 输入与当前结果词相同 = 正在看结果，不打扰
-      shouldSuppress: (text) => text.isEmpty || text == _currentQuery,
+      shouldSuppress: (text) {
+        final trimmed = text.trim();
+        return trimmed.isEmpty || trimmed == _currentQuery;
+      },
     )..attach(_searchController);
     _results = _createResultsController();
     _results.refresh();
@@ -64,10 +67,17 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
 
   Future<void> _newSearch(String query) async {
     final trimmed = query.trim();
-    if (trimmed.isEmpty || trimmed == _currentQuery) return;
+    if (trimmed.isEmpty) return;
     FocusScope.of(context).unfocus();
+    if (trimmed == _currentQuery) {
+      if (_searchController.text != trimmed) {
+        _searchController.text = trimmed;
+      }
+      return;
+    }
 
     await ref.read(searchHistoryProvider.notifier).addQuery(trimmed);
+    if (!mounted) return;
 
     setState(() {
       _currentQuery = trimmed;
@@ -137,9 +147,9 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
                   _suggest,
                 ]),
                 builder: (context, _) {
+                  final trimmedText = _searchController.text.trim();
                   final showSuggestions =
-                      _searchController.text.isNotEmpty &&
-                      _searchController.text != _currentQuery;
+                      trimmedText.isNotEmpty && trimmedText != _currentQuery;
                   if (showSuggestions) return _buildSuggestions();
                   return _buildResults();
                 },
@@ -202,19 +212,20 @@ class _SearchResultsPageState extends ConsumerState<SearchResultsPage> {
   }
 
   Widget _buildSuggestions() {
+    final trimmedQuery = _searchController.text.trim();
     if (_suggest.isLoading ||
         (_suggest.suggestions.isEmpty &&
-            _searchController.text.isNotEmpty &&
+            trimmedQuery.isNotEmpty &&
             _suggest.isDebouncing)) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_suggest.suggestions.isEmpty && _searchController.text.isNotEmpty) {
+    if (_suggest.suggestions.isEmpty && trimmedQuery.isNotEmpty) {
       return Center(child: Text(AppLocalizations.of(context).noResults));
     }
     return SearchSuggestionsList(
       suggestions: _suggest.suggestions,
       highlight: true,
-      query: _searchController.text,
+      query: trimmedQuery,
       onSelect: _newSearch,
     );
   }

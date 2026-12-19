@@ -196,6 +196,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String playCount(int count) {
+    return '$count plays';
+  }
+
+  @override
   String errorNotFound(String resource) {
     return '$resource not found';
   }

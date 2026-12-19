@@ -8,12 +8,25 @@ class LyricLine {
   final Duration offset;
   final String text;
 
-  const LyricLine({required this.offset, required this.text});
+  /// 是否带时间戳（LRC 同步歌词）；纯文本回退歌词为 false。
+  final bool timed;
+
+  const LyricLine({
+    required this.offset,
+    required this.text,
+    this.timed = true,
+  });
 }
 
-final _timestampRegex = RegExp(r'\[(\d{2}):(\d{2})\.(\d{2,3})\]');
+/// 是否为可同步的歌词（带时间戳）。
+bool isSyncedLyrics(List<LyricLine> lyrics) =>
+    lyrics.isNotEmpty && lyrics.first.timed;
 
-/// 解析 LRC 格式歌词
+final _timestampRegex = RegExp(r'\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]');
+final _metadataRegex = RegExp(r'^\[[a-zA-Z]+:.*\]$');
+
+/// 解析歌词：优先按带时间戳的 LRC 解析；若整段没有任何时间戳，
+/// 回退为逐行纯文本歌词（非同步），避免接口返回纯文本时整首歌词丢失。
 List<LyricLine> parseLyrics(String? lrc) {
   if (lrc == null || lrc.isEmpty) return const [];
 
@@ -32,9 +45,10 @@ List<LyricLine> parseLyrics(String? lrc) {
     for (final match in matches) {
       final minutes = int.parse(match.group(1)!);
       final seconds = int.parse(match.group(2)!);
-      final milliseconds = int.parse(
-        match.group(3)!.padRight(3, '0').substring(0, 3),
-      );
+      final fractionRaw = match.group(3);
+      final milliseconds = fractionRaw == null
+          ? 0
+          : int.parse(fractionRaw.padRight(3, '0').substring(0, 3));
 
       lyrics.add(
         LyricLine(
@@ -47,6 +61,16 @@ List<LyricLine> parseLyrics(String? lrc) {
         ),
       );
     }
+  }
+
+  if (lyrics.isEmpty) {
+    // 没有可解析的时间戳：回退成纯文本歌词（过滤 LRC 元数据标签与空行）
+    for (final rawLine in lrc.split('\n')) {
+      final line = rawLine.trim();
+      if (line.isEmpty || _metadataRegex.hasMatch(line)) continue;
+      lyrics.add(LyricLine(offset: Duration.zero, text: line, timed: false));
+    }
+    return List.unmodifiable(lyrics);
   }
 
   lyrics.sort((a, b) => a.offset.compareTo(b.offset));
@@ -76,8 +100,9 @@ List<LyricLine> parseLyricsCached(int songId, String? lyrics) {
 @visibleForTesting
 void clearLyricsCache() => _parseCache.clear();
 
-/// 二分查找当前播放位置对应的歌词行，未开始时返回 -1。
+/// 二分查找当前播放位置对应的歌词行，未开始或非同步歌词返回 -1。
 int findCurrentLyricIndex(List<LyricLine> lyrics, Duration position) {
+  if (!isSyncedLyrics(lyrics)) return -1;
   var low = 0;
   var high = lyrics.length - 1;
   var answer = -1;

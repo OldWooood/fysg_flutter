@@ -70,6 +70,30 @@ class QueuePersistence {
     }
   }
 
+  /// 清空队列缓存与播放状态（队列清空时调用，避免重启后恢复旧队列）。
+  Future<void> clearQueueCache() async {
+    if (_disposed) return;
+    _queueDebounce?.cancel();
+    _stateDebounce?.cancel();
+    _pendingQueueSnapshot = null;
+    _pendingPlaybackState = null;
+    try {
+      final file = await _cacheFile();
+      if (await file.exists()) await file.delete();
+    } catch (e) {
+      AppLog.d('clearQueueCache file failed: $e');
+    }
+    try {
+      final prefs = _ref.read(sharedPreferencesProvider);
+      await prefs.remove(AppConstants.spQueueIndexKey);
+      await prefs.remove(AppConstants.spQueueSongIdKey);
+      await prefs.remove(AppConstants.spQueuePositionKey);
+      await prefs.remove(AppConstants.spQueueCacheKey);
+    } catch (e) {
+      AppLog.d('clearQueueCache prefs failed: $e');
+    }
+  }
+
   void schedulePersistQueueCache(List<Song> queue) {
     _queueDebounce?.cancel();
     final snapshot = List<Song>.from(_cap(queue));

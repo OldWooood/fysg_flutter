@@ -51,7 +51,10 @@ class AppAudioHandler extends BaseAudioHandler with SeekHandler {
     Duration? duration,
     String unknownArtist = 'Unknown Artist',
   }) async {
-    if (song == null) return;
+    if (song == null) {
+      mediaItem.add(null);
+      return;
+    }
     mediaItem.add(
       MediaItem(
         id: '${song.id}',

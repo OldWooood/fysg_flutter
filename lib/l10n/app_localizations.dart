@@ -464,6 +464,12 @@ abstract class AppLocalizations {
   /// **'{count} songs'**
   String songCount(int count);
 
+  /// No description provided for @playCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} plays'**
+  String playCount(int count);
+
   /// No description provided for @errorNotFound.
   ///
   /// In en, this message translates to:

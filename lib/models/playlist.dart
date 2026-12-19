@@ -5,7 +5,9 @@ class Playlist {
   final int id;
   final String name;
   final String? cover;
-  final int? count; // Song count or play count depending on context
+
+  /// 播放量（接口 playCount；兼容旧 manifest 的 count 字段）。
+  final int? count;
   final String type; // 'album', 'playlist'
 
   const Playlist({

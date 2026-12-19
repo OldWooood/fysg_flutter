@@ -283,6 +283,6 @@ class _FavoritePlaylistTile extends ConsumerWidget {
     final l10n = AppLocalizations.of(context);
     final typeLabel = playlist.type == 'album' ? l10n.albums : l10n.playlists;
     if (count == null) return Text(typeLabel);
-    return Text('$typeLabel · ${l10n.songCount(count)}');
+    return Text('$typeLabel · ${l10n.playCount(count)}');
   }
 }

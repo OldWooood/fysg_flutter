@@ -46,6 +46,26 @@ void main() {
     expect(list.map((s) => s.id), isNot(contains(0)));
   });
 
+  test('schedulePersist 同步更新内存快照，刷新 provider 不回退旧历史', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [sharedPreferencesProvider.overrideWithValue(prefs)],
+    );
+    addTearDown(container.dispose);
+
+    container
+        .read(recentSongsProvider.notifier)
+        .add(const Song(id: 3, name: 'c'));
+    expect(
+      container.read(recentlyPlayedServiceProvider).snapshot().single.id,
+      3,
+    );
+
+    container.invalidate(recentSongsProvider);
+    expect(container.read(recentSongsProvider).single.id, 3);
+  });
+
   test('snapshot 从磁盘恢复（脏数据跳过）', () async {
     SharedPreferences.setMockInitialValues({
       AppConstants.spRecentSongs: [
